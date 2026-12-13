@@ -1,65 +1,65 @@
-<p align="center"><img src="app.png" width="140" alt="MrCaptions"></p>
+# MrCaptions (offline auto captions & video editor)
 
-<h1 align="center">MrCaptions – Free Auto Caption Generator & Video Editor for Windows</h1>
+Built by **Saeed Bwp** - [youtube.com/@SaeedBwp](https://www.youtube.com/@SaeedBwp)
 
-<p align="center">
-Offline, CapCut-style animated captions in Urdu, Hindi, English and 90+ languages, plus a full multi-track video editor.<br>
-No watermark · no login · no subscription · nothing uploaded.
-</p>
+Free, offline auto captions and multi-track video editor with a CapCut-style workspace. No internet, no account, no Pro watermark.
 
-<p align="center">
-<a href="https://github.com/smartbwp/mrcaptions/releases/latest"><b>⬇ Download MrCaptions for Windows</b></a>
-</p>
+![MrCaptions v1.2.0 Editor](screenshot-editor.jpg)
 
-![MrCaptions editor: Urdu captions, a picture layer moved on the player, Transform settings and the multi-track timeline](screenshot-editor.jpg)
+## What's New in v1.2.0
+- **Redesigned Pro Timeline:** Electric-cyan playhead & toolbar, multi-timeline tabs (`+` / rename / pin), `V1/V2` video & `A1/A2` audio track headers, snapping (`N`), magnet (`P`), markers (`M`), keyframes (`Alt+K`), and `Ctrl + Mouse Wheel` zoom anchored to cursor.
+- **Multi-Select & Compound Clips:** Drag marquee selection on the timeline to move multiple clips together, or nest them into **Compound Clips** (`Alt+G`) and uncompound anytime.
+- **Smart Caption Templates Library:** Categorized templates (*Viral Shorts, Cinematic, Documentary, Gaming, Meme, Podcast*), live search, style filter, and optional synchronized sound effects (`Pop`, `Whoosh`, `Impact`, `Typewriter`, `Glitch`, `Boing`).
+- **AI Auto Fix (Any Language):** One-click spelling/grammar cleanup for Urdu, Hindi, English, Arabic, and more using your own Gemini or Grok API key.
+- **Fast Export & 3-Level Compression:** Hardware-accelerated (`NVENC`, `QSV`, `AMF`) or `x264` export with **Extreme (lossless-look) / Normal / Low** H.265 compression, plus long-path & large-graph (`WinError 206`) protection.
+- **Voiceover & Offline Voice Matching:** Built-in Libra-TTS (16 languages including Urdu & Hindi) + offline 10-band pitch/timbre voice matching.
+- **Tiny ~10 MB Delta Patch Updates:** Existing users only download small patch zips (`MrCaptions-Patch-x.y.z.zip`) instead of re-downloading the full 700+ MB installer.
 
-## ⬇ Download
+![MrCaptions v1.2.0 Templates](screenshot-templates.jpg)
 
-**[Download the latest version](https://github.com/smartbwp/mrcaptions/releases/latest)** → `MrCaptions-Setup-x.y.z.exe`
+## Start
+Double-click `MrCaptions.exe` (or run the installer `MrCaptions-Setup-1.2.0.exe`).
+Needs Windows 10 or 11 (64-bit). Any CPU works; an NVIDIA card makes captions 5-10x faster.
 
-- Double-click to install (no admin needed). A desktop and Start menu shortcut are made for you.
-- Windows 10 / 11 (64-bit). An NVIDIA graphics card is optional and makes captions and exports much faster.
-- Windows may say "Windows protected your PC" because the app is new: click **More info → Run anyway**.
-- The app updates itself: when a new version is out, MrCaptions shows an **Update** button.
+## Make captions (3 steps)
+1. **Import** a video or audio file (or drag it onto the window).
+2. **Captions -> Auto captions**: pick the spoken language (Urdu, Hindi, English or 90+ more, or Auto detect), pick a model, press **Generate captions**.
+3. Pick a style under **Templates** (word highlight, karaoke, glow, boxes, one word at a time, Urdu Jameel Noori / Nastaliq, Hindi), then **Export**: MP4 with captions burned in, plus SRT / ASS / VTT / TXT.
 
-## ✨ What it does
+## Timeline Shortcuts
+- `Space` = Play / Pause | `Ctrl+B` = Split | `Ctrl+Shift+B` = Split all unlocked tracks
+- `Delete` / `Backspace` = Delete | `Q` / `W` = Ripple delete left / right
+- `Alt+G` = Compound clip | `Ctrl+Z` / `Ctrl+Y` = Undo / Redo
+- `N` = Snapping | `P` = Main track magnet | `M` = Add marker
+- `Ctrl + Mouse Wheel` = Zoom timeline | `Shift + Mouse Wheel` = Horizontal scroll
 
-### Auto captions
-- One-click captions with Whisper speech recognition, running on your own PC (works offline)
-- Urdu in real Nastaliq, Hindi, Roman Urdu, or English translation
-- **119 animated caption templates** (Viral Shorts, Podcast, Word-by-word, Glow, Urdu / Hindi …) + your own saved templates
-- Keyword colour, auto emoji, auto zoom on key words, SRT / ASS / VTT export
+## Models (folder `models\`)
+`tiny` and `small` come pre-bundled. Other models download once in the **Models** tab; after that everything works offline.
 
-### Video editor
-- **Multi-track timeline:** put videos and pictures on layers above your main video, each track in its own colour
-- **Lock, hide and mute** any track, and a **magnet** that snaps clips to cuts and the playhead
-- **Move, resize and turn layers right on the player** with handles, like CapCut
-- **Keyframes** for position, scale, rotation and opacity: the layer moves between them by itself
-- **Animations:** fade, zoom, slide, pop, spin, drop in / out, and pulse, float, sway, shake loops
-- **Colour looks:** Cinematic, Vintage, Black & white, Golden hour, Teal, Moody and more, plus brightness, contrast, saturation, temperature and vignette
-- **48 transitions** up to 5 seconds long
-- Split, trim, speed (0.25x–4x), zoom, volume, detach audio, Shorts canvas (9:16 / 1:1 / 4:5) with blurred background
+| model | size | good for |
+|---|---|---|
+| tiny | 75 MB | very old PCs, quick tests |
+| base | 145 MB | old PCs |
+| small | 485 MB | good everyday choice |
+| medium | 1.5 GB | better Urdu / Hindi |
+| large-v3-turbo | 1.6 GB | best speed + quality with an NVIDIA card |
+| large-v3 | 3.1 GB | best quality (slow without a GPU) |
 
-### Sound and extras
-- Remove silences and filler words (auto jump cut), clean voice, background music that ducks under the voice
-- Auto sound effects (whoosh, hit, pop) and a free CC0 sound library
-- Free B-roll search (Pexels / Pixabay) right inside the app
-- AI background removal and green screen
-- Offline text to speech, screen recorder, text, stickers, Subscribe button, logo, chapters, progress bar
-- Export up to 4K; projects save themselves
+## NVIDIA GPU
+If the app says "GPU pack is missing", press **Download GPU pack** in the **Models** tab (official NVIDIA cuBLAS + cuDNN files, saved in `gpu\`). Without it the app uses the CPU. Video export uses NVENC on NVIDIA cards and x264 everywhere else.
 
-![Caption templates, transitions and caption style settings](screenshot-templates.jpg)
+## Urdu and Hindi
+- Pick **Urdu** or **Hindi** in "Spoken language" to force the right script.
+- Urdu fonts: Jameel Noori Nastaleeq (default), Noto Nastaliq Urdu, Noto Naskh Arabic, Lalezar. Hindi fonts: Baloo 2, Noto Sans Devanagari, Hind.
+- Burned-in MP4 renders Nastaliq cleanly; `.ass` subtitles use Naskh so external players (VLC/mpv) render them properly.
 
-## 🌐 Languages
+## Build from source
+- Portable app: `powershell -ExecutionPolicy Bypass -File build.ps1`
+- Delta patch (~10 MB): `powershell -ExecutionPolicy Bypass -File make_patch.ps1 1.2.0`
+- Run from source: `.venv\Scripts\python run.py`
 
-The app itself speaks **English, اردو, हिंदी, العربية, Español, Português, Français, Bahasa Indonesia and Türkçe** (change it with the 🌐 menu at the top). Captions work in 90+ spoken languages.
+## Updates
+When online, MrCaptions checks [github.com/smartbwp/mrcaptions](https://github.com/smartbwp/mrcaptions) on startup. When an update or mini-patch is available, it downloads only the small patch zip (~10 MB), updates the app files, and restarts automatically while keeping your models, GPU pack, settings, and projects.
 
-## 💬 Request a feature
-
-Use **Details → About → Request a feature** in the app, or comment on the YouTube channel.
-
----
-
-Made by **Saeed Bwp** – tutorials on [youtube.com/@SaeedBwp](https://youtube.com/@SaeedBwp) · [saeedai.com](https://saeedai.com/free-auto-caption-generator/)
-
-MrCaptions is free to use. The app's source code is not public.
+## Licences
+Fonts: SIL Open Font License (see `licenses\`). FFmpeg: GPL build from gyan.dev. Whisper models: MIT (OpenAI) converted by Systran / Mobius Labs. Libra-TTS: Apache-2.0.
