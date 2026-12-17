@@ -17,7 +17,34 @@ def _run(cmd, timeout=5):
 
 
 def _win_mem():
-    """Return (total_gb, avail_gb, load_pct) using GlobalMemoryStatusEx."""
+    """Return (total_gb, avail_gb, load_pct). MRC_SIMULATE_RAM_GB=4 makes a bigger PC report itself as a
+    4 GB one (diagnostics and testing of the low-end profile)."""
+    tot, avail, load = _real_mem()
+    sim = os.environ.get("MRC_SIMULATE_RAM_GB")
+    if sim:
+        try:
+            st = float(sim)
+            if st > 0 and (tot <= 0 or st < tot):
+                used = max(0.0, tot - avail) if tot > 0 else 0.0
+                avail = round(max(0.1, min(avail, st - max(used, st * 0.7))), 2)  # a 4 GB Windows PC is ~70% used at idle
+                tot, load = st, int(round(100.0 * (st - avail) / st))
+        except ValueError:
+            pass
+    return tot, avail, load
+
+
+def _real_mem():
+    """(total_gb, avail_gb, load_pct) using GlobalMemoryStatusEx, or /proc/meminfo off Windows."""
+    if os.name != "nt":
+        try:
+            kv = {}
+            for ln in open("/proc/meminfo"):
+                k, v = ln.split(":", 1)
+                kv[k] = float(v.split()[0]) / (1024.0 ** 2)
+            tot, avail = kv["MemTotal"], kv.get("MemAvailable", kv.get("MemFree", 0.0))
+            return round(tot, 2), round(avail, 2), int(round(100.0 * (tot - avail) / tot)) if tot else 0
+        except Exception:
+            return 0.0, 0.0, 0
     class MEMORYSTATUSEX(ctypes.Structure):
         _fields_ = [
             ("dwLength", ctypes.c_ulong),
@@ -41,7 +68,7 @@ def _win_mem():
         return 0.0, 0.0, 0
 
 
-def _cpu_details():
+def _cpu_details(quick=False):
     model = platform.processor() or "Unknown CPU"
     phys_cores = None
     logical = os.cpu_count() or 2
@@ -72,7 +99,7 @@ def _cpu_details():
                     isa.append(name)
         except Exception:
             pass
-        out = _run(["powershell", "-NoProfile", "-Command",
+        out = "" if quick else _run(["powershell", "-NoProfile", "-Command",
                     "(Get-CimInstance Win32_Processor | Select-Object -First 1 -Property NumberOfCores,NumberOfLogicalProcessors | ConvertTo-Json -Compress)"], timeout=4)
         if out.startswith("{"):
             try:
@@ -94,7 +121,7 @@ def _cpu_details():
 _DRIVE_TYPE_CACHE = {}
 
 
-def storage_info(path=None):
+def storage_info(path=None, quick=False):
     """Detect free disk space and likely drive media type (SSD/NVMe/HDD/Unknown) for target path."""
     target = os.path.abspath(path or os.getcwd())
     while target and not os.path.exists(target):
@@ -112,7 +139,7 @@ def storage_info(path=None):
         pass
     drive = os.path.splitdrive(target)[0].rstrip(":")
     media_type = _DRIVE_TYPE_CACHE.get(drive, "Unknown")
-    if os.name == "nt" and drive and drive not in _DRIVE_TYPE_CACHE:
+    if os.name == "nt" and drive and drive not in _DRIVE_TYPE_CACHE and not quick:
         ps = (
             f"$p = Get-Partition -DriveLetter '{drive}' -ErrorAction SilentlyContinue; "
             f"if ($p) {{ $d = Get-PhysicalDisk -DeviceNumber $p.DiskNumber -ErrorAction SilentlyContinue; "
@@ -133,11 +160,12 @@ def storage_info(path=None):
     return {"path": target, "drive": drive or "/", "type": media_type, "free_gb": free_gb, "total_gb": total_gb}
 
 
-def detect_hardware(output_path=None):
-    """Gather comprehensive CPU, RAM, OS, and storage specs synchronously (fast enough for startup worker)."""
-    cpu = _cpu_details()
+def detect_hardware(output_path=None, quick=False):
+    """Gather CPU, RAM, OS, and storage specs. quick=True skips the PowerShell queries (each one can take
+    1-4 s on an old PC), so it is safe to call from the UI thread."""
+    cpu = _cpu_details(quick)
     total_ram, avail_ram, load_pct = _win_mem()
-    stor = storage_info(output_path)
+    stor = storage_info(output_path, quick)
     low_end = (cpu["threads"] <= 4 and total_ram < 8.5) or total_ram < 6.0 or avail_ram < 1.8
     return {
         "os": platform.system(),
@@ -187,7 +215,15 @@ def cpu_load_pct():
 def app_memory_mb():
     """Return current process (working_set_mb, private_mb) or (None, None) if unavailable."""
     if os.name != "nt":
-        return None, None
+        try:
+            kv = {}
+            for ln in open("/proc/self/status"):
+                if ln.startswith(("VmRSS", "RssAnon")):
+                    k, v = ln.split(":", 1)
+                    kv[k] = round(float(v.split()[0]) / 1024.0, 1)
+            return kv.get("VmRSS"), kv.get("RssAnon", kv.get("VmRSS"))
+        except Exception:
+            return None, None
     try:
         from ctypes import wintypes
         class PROCESS_MEMORY_COUNTERS_EX(ctypes.Structure):

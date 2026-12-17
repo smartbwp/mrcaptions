@@ -1,5 +1,5 @@
 """MrCaptions - offline auto captions. Built by Saeed Bwp."""
-__version__ = "1.4.2"
+__version__ = "1.4.3"
 APP_NAME = "MrCaptions"
 AUTHOR = "Saeed Bwp"
 CHANNEL_URL = "https://www.youtube.com/@SaeedBwp"

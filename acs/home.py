@@ -57,7 +57,7 @@ def _card_pixmap(thumb, dpr, w=CARD_W, h=CARD_H):
         g.setColorAt(0, QColor("#1f2a1d"))
         g.setColorAt(1, QColor("#121212"))
         p.fillRect(0, 0, w, h, g)
-        p.setPen(QColor("#5BFF3A"))
+        p.setPen(QColor("#5DC387"))
         f = QFont()
         f.setPixelSize(max(18, int(h * 0.25)))
         p.setFont(f)
@@ -111,12 +111,12 @@ class _ProjectCardWidget(QFrame):
     def _apply_card_style(self):
         if self._selected:
             self.setStyleSheet(
-                "QFrame#projCard { background:#1c2b20; border:2px solid #16D94A; border-radius:10px; }"
+                "QFrame#projCard { background:#1c2b20; border:2px solid #3BA166; border-radius:10px; }"
             )
         else:
             self.setStyleSheet(
                 "QFrame#projCard { background:#1c1f1d; border:1px solid #2b312d; border-radius:10px; }"
-                "QFrame#projCard:hover { border:1px solid #5BFF3A; background:#222a23; }"
+                "QFrame#projCard:hover { border:1px solid #5DC387; background:#222a23; }"
             )
 
     def set_selected(self, sel):
@@ -195,7 +195,7 @@ class _TrashItemWidget(QFrame):
         res_btn = QPushButton("↩  Restore")
         res_btn.setCursor(Qt.PointingHandCursor)
         res_btn.setStyleSheet(
-            "QPushButton { background:#16A34A; color:#ffffff; border:none; border-radius:7px; padding:7px 14px; font-weight:600; }"
+            "QPushButton { background:#328755; color:#ffffff; border:none; border-radius:7px; padding:7px 14px; font-weight:600; }"
             "QPushButton:hover { background:#15803D; }"
         )
         res_btn.clicked.connect(lambda: self.restore_requested.emit(self.tid))
@@ -255,7 +255,7 @@ class HomePage(QWidget):
         free_pill = QLabel("✦  100% FREE · PRO EDITION")
         free_pill.setAlignment(Qt.AlignCenter)
         free_pill.setStyleSheet(
-            "background: #102B1B; color: #20D95B; border: 1px solid #1E6B3A;"
+            "background: #102B1B; color: #3EA76A; border: 1px solid #1E6B3A;"
             "border-radius: 10px; padding: 3px 8px; font-size: 10px; font-weight: 700; letter-spacing: 0.6px;"
         )
         sv.addSpacing(6)
@@ -302,7 +302,7 @@ class HomePage(QWidget):
         self.lang_combo.setCurrentIndex([c for c, _ in LANGS].index(lang()))
         self.lang_combo.currentIndexChanged.connect(lambda i: self.lang_changed.emit(self.lang_combo.itemData(i)))
         sv.addWidget(self.lang_combo)
-        credit = QLabel('%s v%s<br>%s <a href="%s" style="color:#20D95B;text-decoration:none">%s</a>'
+        credit = QLabel('%s v%s<br>%s <a href="%s" style="color:#3EA76A;text-decoration:none">%s</a>'
                         % (APP_NAME, __version__, tr("built_by"), CHANNEL_URL, AUTHOR))
         credit.setObjectName("status")
         credit.setTextFormat(Qt.RichText)
@@ -321,7 +321,7 @@ class HomePage(QWidget):
         self.notice.setObjectName("hint")
         self.notice.setVisible(False)
         self.notice.setStyleSheet(
-            "background:#18281c; color:#86efac; border:1px solid #22543d; border-radius:8px; padding:6px 10px; font-size:12px;"
+            "background:#18281c; color:#85D2A5; border:1px solid #22543d; border-radius:8px; padding:6px 10px; font-size:12px;"
         )
         main.addWidget(self.notice)
 
@@ -346,9 +346,9 @@ class HomePage(QWidget):
         banner.setFixedHeight(104)
         banner.setCursor(Qt.PointingHandCursor)
         banner.setStyleSheet(
-            "QPushButton#create { border: 1px solid #3CF076; border-radius: 14px; padding: 0;"
-            " background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #38F275, stop:0.55 #20D95B, stop:1 #12B046); }"
-            "QPushButton#create:hover { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #52F788, stop:0.55 #2AE666, stop:1 #18C250); }"
+            "QPushButton#create { border: 1px solid #54C081; border-radius: 14px; padding: 0;"
+            " background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #53BF80, stop:0.55 #3EA76A, stop:1 #348E5A); }"
+            "QPushButton#create:hover { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #68C78F, stop:0.55 #44B774, stop:1 #3A9C63); }"
         )
         bl = QVBoxLayout(banner)
         bl.setContentsMargins(20, 14, 20, 14)
@@ -371,7 +371,7 @@ class HomePage(QWidget):
         tiles = QHBoxLayout()
         tiles.setSpacing(10)
         for icon, badge_col, title_txt, sub_txt, act in (
-            ("🎬", "#20D95B", tr("tile_captions"), "Auto-sync captions", "media"),
+            ("🎬", "#3EA76A", tr("tile_captions"), "Auto-sync captions", "media"),
             ("🎞", "#F59E0B", "Documentary", "8 1-click doc styles", "doc"),
             ("🎙", "#38BDF8", "AI Voice Clone", "Fish Audio Cloud TTS", "voice"),
             ("🗺", "#EF4444", "War & Maps", "242-country animator", "maps"),
@@ -383,7 +383,7 @@ class HomePage(QWidget):
             card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
             card.setStyleSheet(
                 "QPushButton { background: #161A20; border: 1px solid #242B35; border-radius: 10px; text-align: left; padding: 0; }"
-                "QPushButton:hover { background: #1C222B; border-color: #20D95B; }"
+                "QPushButton:hover { background: #1C222B; border-color: #3EA76A; }"
             )
             cl = QHBoxLayout(card)
             cl.setContentsMargins(10, 8, 10, 8)
@@ -422,7 +422,7 @@ class HomePage(QWidget):
         self.select_all_btn.setCursor(Qt.PointingHandCursor)
         self.select_all_btn.setStyleSheet(
             "QPushButton { background:#222825; color:#d4d4d8; border:1px solid #343b37; border-radius:7px; padding:5px 11px; font-size:12px; font-weight:600; }"
-            "QPushButton:hover { border-color:#5BFF3A; color:#ffffff; }"
+            "QPushButton:hover { border-color:#5DC387; color:#ffffff; }"
             "QPushButton:disabled { color:#64748b; border-color:#272c29; }"
         )
         self.select_all_btn.clicked.connect(self.toggle_select_all_projects)
@@ -476,8 +476,10 @@ class HomePage(QWidget):
         pv.addWidget(self.grid, 1)
 
         del_sc = QShortcut(QKeySequence(Qt.Key_Delete), self.grid)
-        del_sc.activated.connect(self._delete_selected_card)
+        del_sc.setContext(Qt.WidgetWithChildrenShortcut)  # only while the project grid has focus: the
+        del_sc.activated.connect(self._delete_selected_card)  # editor's own Delete / Ctrl+A must not clash
         all_sc = QShortcut(QKeySequence.SelectAll, self.grid)
+        all_sc.setContext(Qt.WidgetWithChildrenShortcut)
         all_sc.activated.connect(lambda: self.select_all_projects(True))
 
         self.empty = QLabel(tr("no_projects"))
@@ -544,7 +546,7 @@ class HomePage(QWidget):
             )
         else:
             self.notice.setStyleSheet(
-                "background:#18281c; color:#86efac; border:1px solid #22543d; border-radius:8px; padding:6px 10px; font-size:12px;"
+                "background:#18281c; color:#85D2A5; border:1px solid #22543d; border-radius:8px; padding:6px 10px; font-size:12px;"
             )
         self.notice.setText(msg)
         self.notice.show()

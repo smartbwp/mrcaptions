@@ -446,7 +446,12 @@ BY_ID = {t["id"]: t for t in TEMPLATES}
 
 
 def get(tid):
-    return BY_ID.get(tid) or TEMPLATES[0]
+    if isinstance(tid, dict):  # an old project file can hold the whole template instead of its id
+        tid = tid.get("id")
+    try:
+        return BY_ID.get(tid) or TEMPLATES[0]
+    except TypeError:
+        return TEMPLATES[0]
 
 
 def in_category(cat, favorites=(), query="", recent=(), style_filter="all"):

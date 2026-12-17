@@ -6,6 +6,85 @@ import sys
 from .paths import DATA, FONTS, ROOT, setup_dll_dirs
 
 setup_dll_dirs()
+
+
+_JOB = None
+_JOB_LIMIT_MB = 0
+
+
+def _tie_to_app(proc):
+    """Windows: put an FFmpeg child in a job that closes with the app, so a crash, End task or a forced close
+    never leaves FFmpeg (a proxy or an export) running and slowing the PC down. When the user sets an FFmpeg
+    memory limit (Performance settings, env MRC_FF_MEM_MB), the same job caps each FFmpeg process at it."""
+    global _JOB, _JOB_LIMIT_MB
+    import ctypes
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+    class BASIC(ctypes.Structure):
+        _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+                    ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                    ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                    ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD),
+                    ("SchedulingClass", wintypes.DWORD)]
+
+    class IOC(ctypes.Structure):
+        _fields_ = [(n, ctypes.c_uint64) for n in ("r", "w", "o", "rb", "wb", "ob")]
+
+    class EXT(ctypes.Structure):
+        _fields_ = [("Basic", BASIC), ("Io", IOC), ("ProcessMemoryLimit", ctypes.c_size_t),
+                    ("JobMemoryLimit", ctypes.c_size_t), ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                    ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+    try:
+        lim = max(0, int(os.environ.get("MRC_FF_MEM_MB") or 0))
+    except ValueError:
+        lim = 0
+    if _JOB is None:
+        _JOB = 0
+        k32.CreateJobObjectW.restype = wintypes.HANDLE
+        h = k32.CreateJobObjectW(None, None)
+        if h:
+            _JOB = h
+            _JOB_LIMIT_MB = -1
+    if _JOB and lim != _JOB_LIMIT_MB:
+        info = EXT()
+        info.Basic.LimitFlags = 0x2000 | (0x100 if lim else 0)  # KILL_ON_JOB_CLOSE | PROCESS_MEMORY
+        info.ProcessMemoryLimit = lim * 1024 * 1024
+        if k32.SetInformationJobObject(wintypes.HANDLE(_JOB), 9, ctypes.byref(info), ctypes.sizeof(info)):
+            _JOB_LIMIT_MB = lim
+    if _JOB and getattr(proc, "_handle", None):
+        k32.AssignProcessToJobObject(wintypes.HANDLE(_JOB), wintypes.HANDLE(int(proc._handle)))
+
+
+def _hide_child_consoles():
+    """Windows: every console program started from the app (ffmpeg, PowerShell, nvidia-smi, and the `cmd /c ver`
+    that Python's platform module runs when WMI is slow) gets no console window, so no small black windows
+    flash up while the app runs. A call that asks for its own console or a detached process keeps it."""
+    if os.name != "nt":
+        return
+    import subprocess
+    if getattr(subprocess.Popen, "_mrc_nowin", False):
+        return
+    orig = subprocess.Popen.__init__
+
+    def init(self, *a, **kw):
+        cf = int(kw.get("creationflags") or 0)
+        if not cf & (0x00000010 | 0x00000008):  # CREATE_NEW_CONSOLE / DETACHED_PROCESS
+            kw["creationflags"] = cf | 0x08000000  # CREATE_NO_WINDOW
+        orig(self, *a, **kw)
+        try:
+            args = a[0] if a else kw.get("args")
+            exe = os.path.basename(str(args[0] if isinstance(args, (list, tuple)) else args).split('"')[0]).lower()
+            if exe.startswith(("ffmpeg", "ffprobe")):
+                _tie_to_app(self)
+        except Exception:
+            pass
+    subprocess.Popen.__init__ = init
+    subprocess.Popen._mrc_nowin = True
+
+
+_hide_child_consoles()
 os.environ.setdefault("QT_MEDIA_BACKEND", "ffmpeg")
 os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
 
@@ -30,8 +109,8 @@ QComboBox {{ combobox-popup: 0; }}
 QComboBox::drop-down {{ border: none; width: 22px; }}
 QComboBox QAbstractItemView::item {{ min-height: 24px; padding: 3px 8px; }}
 QPushButton#create {{ font-size: 26px; font-weight: 700; color: #052e16; border: none; border-radius: 16px;
-  background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #5bff87, stop:0.5 {ACCENT_GREEN}, stop:1 #11b33c); }}
-QPushButton#create:hover {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #7dff9f, stop:0.5 #26eb5a, stop:1 {ACCENT_GREEN}); }}
+  background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #73CB98, stop:0.5 {ACCENT_GREEN}, stop:1 #358F5A); }}
+QPushButton#create:hover {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #8AD4A9, stop:0.5 #44B774, stop:1 {ACCENT_GREEN}); }}
 QToolButton#tile {{ background: {BG_CARD}; border: 1px solid {BORDER}; border-radius: 12px; padding: 12px;
   font-size: 14px; text-align: left; }}
 QToolButton#tile:hover {{ background: {ACCENT_GREEN_TINT}; border-color: {ACCENT_GREEN}; }}
@@ -126,7 +205,7 @@ def switch_qss():
             p.setRenderHint(QPainter.Antialiasing)
             p.setPen(Qt.NoPen)
             p.setOpacity(1.0 if en else 0.45)
-            p.setBrush(QColor("#2f7f22" if on is None else ("#5BFF3A" if on else "#4a4a4a")))
+            p.setBrush(QColor("#2B764A" if on is None else ("#5DC387" if on else "#4a4a4a")))
             p.drawRoundedRect(QRectF(2, 4, 64, 32), 16, 16)
             p.setBrush(QColor("#0d0d0d" if on else "#d9d9d9"))
             p.drawEllipse(QRectF(23 if on is None else (38 if on else 8), 9, 22, 22))  # mixed: knob in the middle
@@ -332,7 +411,7 @@ def main():
     pal = QPalette()
     for role, col in ((QPalette.Window, "#181818"), (QPalette.WindowText, "#e6e6e6"), (QPalette.Base, "#2b2b2b"),
                       (QPalette.AlternateBase, "#222222"), (QPalette.Text, "#e6e6e6"), (QPalette.Button, "#2f2f2f"),
-                      (QPalette.ButtonText, "#e6e6e6"), (QPalette.Highlight, "#3FD425"),
+                      (QPalette.ButtonText, "#e6e6e6"), (QPalette.Highlight, "#3EA76A"),
                       (QPalette.HighlightedText, "#ffffff"), (QPalette.ToolTipBase, "#2b2b2b"),
                       (QPalette.ToolTipText, "#e6e6e6"), (QPalette.PlaceholderText, "#888888")):
         pal.setColor(role, QColor(col))
@@ -380,7 +459,12 @@ def main():
     try:
         import threading
         from . import adaptive_export_manager as AEM
-        threading.Thread(target=lambda: AEM.get_system_profile(run_benchmark=False), daemon=True).start()
+        from . import media as _M
+
+        def _warm():  # GPU encoder tests + FFmpeg scan off the UI thread, so Export opens at once later
+            AEM.get_system_profile(run_benchmark=False)
+            _M.gpu_encoders()
+        threading.Thread(target=_warm, daemon=True).start()
     except Exception:
         pass
     try:

@@ -19,14 +19,35 @@ class ResourceMonitor:
         self._hw_static = None
         self._last_gpu_poll = 0.0
         self._last_gpu = None
+        self._gpu_busy = False
         self._ram_history = deque(maxlen=24)  # (ts, ram_used_gb)
         self._latest = {}
 
     def static_hardware(self):
+        """Hardware facts. The first call answers at once (no PowerShell) and fills in the slow details
+        (physical cores, SSD/HDD) on a background thread, so the window never waits for them."""
         with self._lock:
             if self._hw_static is None:
-                self._hw_static = detect_hardware(self.watch_path)
+                self._hw_static = detect_hardware(self.watch_path, quick=True)
+                threading.Thread(target=self._full_detect, daemon=True, name="HwDetect").start()
             return self._hw_static
+
+    def _full_detect(self):
+        try:
+            full = detect_hardware(self.watch_path)
+        except Exception:
+            return
+        with self._lock:
+            self._hw_static = full
+
+    def _poll_gpu(self):
+        try:
+            gpu = live_gpu_stats()
+        except Exception:
+            gpu = None
+        with self._lock:
+            self._last_gpu = gpu
+            self._gpu_busy = False
 
     def set_watch_path(self, path):
         if path:
@@ -37,13 +58,11 @@ class ResourceMonitor:
         mc = live_memory_cpu()
         with self._lock:
             gpu = self._last_gpu
-            if now - self._last_gpu_poll >= 3.0:
+            # nvidia-smi takes 0.1-2 s (it can wake a laptop GPU): never run it on the caller's (UI) thread
+            if now - self._last_gpu_poll >= 5.0 and not self._gpu_busy:
                 self._last_gpu_poll = now
-                try:
-                    gpu = live_gpu_stats()
-                except Exception:
-                    gpu = None
-                self._last_gpu = gpu
+                self._gpu_busy = True
+                threading.Thread(target=self._poll_gpu, daemon=True, name="GpuPoll").start()
 
         disk_free_gb = None
         try:

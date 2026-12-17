@@ -77,6 +77,9 @@ class BoundedLRUCache:
             }
 
 
+QUICK_SUBSYSTEMS = ("thumbs",)
+
+
 class ResourceBudgetManager:
     """Coordinates shared RAM budgets, worker slots, and bounded LRU caches across subsystems."""
 
@@ -88,6 +91,21 @@ class ResourceBudgetManager:
         self.reserved_mb = {}     # subsystem -> MB
         self.os_headroom_gb = 2.0
         self.protection_level = "NORMAL"
+        self.thumb_items = 280         # current thumbnail/filmstrip item cap (profile x pressure)
+        self._trim_hooks = []          # fn(keep_fraction): caches that live in widgets (filmstrip, previews)
+
+    def add_trim_hook(self, fn):
+        """Let a cache that is not a BoundedLRUCache (e.g. the timeline filmstrip) shrink under memory pressure."""
+        with self._lock:
+            if fn not in self._trim_hooks:
+                self._trim_hooks.append(fn)
+
+    def _run_hooks(self, keep_fraction):
+        for fn in list(self._trim_hooks):
+            try:
+                fn(keep_fraction)
+            except Exception:
+                pass
 
     def register_cache(self, cache: BoundedLRUCache):
         with self._lock:
@@ -108,6 +126,7 @@ class ResourceBudgetManager:
             self.protection_level = protection_level
             self.os_headroom_gb = profile.os_headroom_gb
             self.max_workers = max(1, int(round(profile.max_bg_workers * (1.0 if protection_level in ("NORMAL", "RECOVERY") else 0.5))))
+            self.thumb_items = max(40, int(profile.thumb_cache_items * scale))
             if "frames" in self.caches:
                 self.caches["frames"].configure(max_mb=max(32.0, profile.frame_cache_mb * scale))
             if "thumbs" in self.caches:
@@ -124,7 +143,10 @@ class ResourceBudgetManager:
             if self.protection_level == "CRITICAL" and not allow_under_critical:
                 return False, "Denied: System Guardian in CRITICAL protection state"
             cur_w = sum(self.active_workers.values())
-            if worker_slots > 0 and cur_w + worker_slots > self.max_workers and not allow_under_critical:
+            # One extra lane for tiny jobs (a single filmstrip frame), so a long proxy never starves the timeline
+            lane = 1 if (subsystem in QUICK_SUBSYSTEMS and not self.active_workers.get(subsystem)
+                         and self.protection_level != "CRITICAL") else 0
+            if worker_slots > 0 and cur_w + worker_slots > self.max_workers + lane and not allow_under_critical:
                 return False, f"Denied: worker budget full ({cur_w}/{self.max_workers})"
             if avail_ram_gb is not None and avail_ram_gb > 0:
                 needed_gb = est_mb / 1024.0
@@ -147,11 +169,13 @@ class ResourceBudgetManager:
         with self._lock:
             for c in self.caches.values():
                 c.trim_fraction(keep_fraction)
+        self._run_hooks(keep_fraction)
 
     def clear_safe_caches(self):
         with self._lock:
             for c in self.caches.values():
                 c.clear()
+        self._run_hooks(0.0)
 
     def cache_report(self):
         with self._lock:

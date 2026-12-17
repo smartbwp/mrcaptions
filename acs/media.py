@@ -15,7 +15,42 @@ def run(cmd, **kw):
     return subprocess.run(cmd, capture_output=True, creationflags=NOWIN, **kw)
 
 
+_PROBE_CACHE = {}
+_PROBE_LOCK = __import__("threading").Lock()
+
+
 def probe(path):
+    """Stream info of a file. Cached per (path, size, modified time), so the same file is not probed twice."""
+    try:
+        stt = os.stat(path)
+        key = (os.path.normcase(os.path.abspath(path)), stt.st_size, stt.st_mtime_ns)
+    except (OSError, TypeError, ValueError):
+        key = None
+    if key is not None:
+        with _PROBE_LOCK:
+            hit = _PROBE_CACHE.get(key)
+        if hit is not None:
+            return dict(hit)
+    info = _probe(path)
+    if key is not None and (info["has_video"] or info["has_audio"]):
+        with _PROBE_LOCK:
+            if len(_PROBE_CACHE) > 512:
+                _PROBE_CACHE.clear()
+            _PROBE_CACHE[key] = dict(info)
+    return info
+
+
+def probe_many(paths):
+    """Probe several files at once (parallel ffprobe), so dropping 20 clips does not freeze the window 20 times."""
+    paths = [p for p in dict.fromkeys(paths or []) if p]
+    if len(paths) <= 1:
+        return [probe(p) for p in paths]
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=min(6, len(paths))) as ex:
+        return list(ex.map(probe, paths))
+
+
+def _probe(path):
     r = run([tool("ffprobe"), "-v", "error", "-print_format", "json", "-show_format", "-show_streams", path])
     try:
         d = json.loads(r.stdout.decode("utf-8", "replace"))
@@ -213,6 +248,22 @@ def cmd_len(cmd):
     return sum(len(str(a)) + 3 for a in cmd)
 
 
+_FF_MAJOR = None
+
+
+def ffmpeg_major():
+    """Major version of the FFmpeg in use (cached). Git builds without a number count as new (99)."""
+    global _FF_MAJOR
+    if _FF_MAJOR is None:
+        try:
+            r = run([tool("ffmpeg"), "-hide_banner", "-version"])
+            m = re.search(rb"ffmpeg version n?(\d+)\.", r.stdout or b"")
+            _FF_MAJOR = int(m.group(1)) if m else 99
+        except Exception:
+            _FF_MAJOR = 99
+    return _FF_MAJOR
+
+
 def safe_ffmpeg_cmd(cmd, work_dir, graph_name="graph.txt"):
     """Keep FFmpeg commands under Windows' 32k CreateProcess / MAX_PATH limits (avoids WinError 206)."""
     out = list(cmd)
@@ -225,7 +276,9 @@ def safe_ffmpeg_cmd(cmd, work_dir, graph_name="graph.txt"):
                 fcf = os.path.join(work_dir, graph_name)
                 with open(fcf, "w", encoding="utf-8") as f:
                     f.write(fc)
-                out[idx:idx + 2] = ["-/filter_complex", short_path(fcf)]
+                # "-/opt file" exists only in FFmpeg 7+; older FFmpeg (a system one on PATH) needs the script option
+                opt = "-/filter_complex" if ffmpeg_major() >= 7 else "-filter_complex_script"
+                out[idx:idx + 2] = [opt, short_path(fcf)]
     if os.name == "nt" and (cmd_len(out) > 16000 or any(isinstance(a, str) and len(a) > 220 for a in out)):
         for i, a in enumerate(out):
             if isinstance(a, str) and (os.path.isabs(a) or "\\" in a or "/" in a) and not a.startswith("-"):

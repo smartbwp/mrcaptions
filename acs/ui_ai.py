@@ -43,8 +43,8 @@ class AIEditPlanWidget(QFrame):
         super().__init__(parent)
         self.setObjectName("aiPlanCard")
         self.setStyleSheet("""
-            #aiPlanCard { background: #151F1C; border: 1.2px solid #16A34A; border-radius: 7px; }
-            QLabel#aiPlanHdr { color: #16D94A; font-weight: 700; font-size: 12px; }
+            #aiPlanCard { background: #151F1C; border: 1.2px solid #328755; border-radius: 7px; }
+            QLabel#aiPlanHdr { color: #3BA166; font-weight: 700; font-size: 12px; }
             QLabel#aiPlanBody { color: #E4E4E7; font-size: 11px; }
             QLabel#aiPlanWarn { color: #FBBF24; font-size: 11px; font-weight: 600; }
         """)
@@ -314,12 +314,12 @@ class AIProviderSettingsWidget(QWidget):
             masked = APIKeyManager.mask_key(secret)
             self.p_key.setPlaceholderText(f"Stored in OS Credential Store ({masked}) — leave blank to keep")
             self.p_key_lbl.setText(f"🔒 Encrypted in OS store ({masked})")
-            self.p_key_lbl.setStyleSheet("color:#16D94A;font-size:10px;")
+            self.p_key_lbl.setStyleSheet("color:#3BA166;font-size:10px;")
         else:
             if pid in ("g4f_free", "pollinations_free", "llm7_free"):
                 self.p_key.setPlaceholderText("No API key required — auto-rotates working free models")
                 self.p_key_lbl.setText("🟢 100% Free · Auto-Rotates Working Models (No API Key Needed)")
-                self.p_key_lbl.setStyleSheet("color:#16D94A;font-size:10px;font-weight:600;")
+                self.p_key_lbl.setStyleSheet("color:#3BA166;font-size:10px;font-weight:600;")
             else:
                 self.p_key.setPlaceholderText("Paste API key (stored securely in OS Credential Manager)")
                 self.p_key_lbl.setText("No key stored" if cfg.provider_type != "local" else "Local AI (no cloud key needed)")
@@ -416,7 +416,7 @@ class AIProviderSettingsWidget(QWidget):
     def _on_test_done(self, ok, msg, models):
         self.test_btn.setEnabled(True)
         self.status_lbl.setText(("✔ " if ok else "✖ ") + msg)
-        self.status_lbl.setStyleSheet(f"color:{'#16D94A' if ok else '#F87171'};font-size:11px;")
+        self.status_lbl.setStyleSheet(f"color:{'#3BA166' if ok else '#F87171'};font-size:11px;")
         if ok and models:
             cur = self.p_model.currentText()
             self.p_model.clear()
@@ -476,7 +476,7 @@ class AIEditorPanel(QWidget):
             #aiTopBar { background: #121519; border-bottom: 1px solid #285D49; }
             #aiMsgBox { background: #12181B; border: 1px solid #285D49; border-radius: 7px; color: #F5F7F6; }
             QPushButton#aiGreenBtn {
-                background: #16A34A; color: #FFFFFF; border: none; border-radius: 6px;
+                background: #328755; color: #FFFFFF; border: none; border-radius: 6px;
                 font-weight: 600; padding: 4px 12px; min-height: 28px;
             }
             QPushButton#aiGreenBtn:hover { background: #15803D; }
@@ -485,7 +485,7 @@ class AIEditorPanel(QWidget):
                 background: #20252B; color: #E4E4E7; border: 1px solid #343A40; border-radius: 6px;
                 padding: 4px 9px; min-height: 26px; font-size: 11px;
             }
-            QPushButton#aiNeutralBtn:hover { border-color: #16A34A; color: #FFFFFF; }
+            QPushButton#aiNeutralBtn:hover { border-color: #328755; color: #FFFFFF; }
         """)
         v = QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 0)
@@ -515,7 +515,7 @@ class AIEditorPanel(QWidget):
         self.cfg_tab_btn.setCheckable(True)
         self.conn_dot = QLabel("●")
         self.conn_dot.setToolTip("AI Provider Status")
-        self.conn_dot.setStyleSheet("font-size:10px;font-weight:700;color:#16D94A;")
+        self.conn_dot.setStyleSheet("font-size:10px;font-weight:700;color:#3BA166;")
         bl.addWidget(self.chat_tab_btn)
         bl.addWidget(self.doc_tab_btn)
         bl.addWidget(self.map_tab_btn)
@@ -586,9 +586,9 @@ class AIEditorPanel(QWidget):
 
         self.ref_btn = QPushButton("🎬 Reference Video (Clone Style)")
         self.ref_btn.setStyleSheet(
-            "QPushButton { background: #142B1E; color: #4ADE80; border: 1px solid #16A34A; "
+            "QPushButton { background: #142B1E; color: #51BF7F; border: 1px solid #328755; "
             "border-radius: 6px; padding: 5px 10px; font-weight: 700; font-size: 11.5px; }"
-            "QPushButton:hover { background: #16A34A; color: #FFFFFF; }"
+            "QPushButton:hover { background: #328755; color: #FFFFFF; }"
         )
         self.ref_btn.setToolTip("Select any reference video (.mp4) so AI clones its editing style (colors, evidence board, zoom, transitions, captions & SFX)")
         self.ref_btn.clicked.connect(self._pick_ref_video)
@@ -612,12 +612,12 @@ class AIEditorPanel(QWidget):
 
         # Attached Reference Video pill (hidden until user selects a reference video)
         self.ref_bar = QFrame()
-        self.ref_bar.setStyleSheet("QFrame { background: #13251B; border: 1px solid #16A34A; border-radius: 6px; }")
+        self.ref_bar.setStyleSheet("QFrame { background: #13251B; border: 1px solid #328755; border-radius: 6px; }")
         rbl = QHBoxLayout(self.ref_bar)
         rbl.setContentsMargins(8, 3, 6, 3)
         rbl.setSpacing(6)
         self.ref_lbl = QLabel("")
-        self.ref_lbl.setStyleSheet("color:#4ADE80;font-size:10.5px;font-weight:600;border:none;background:transparent;")
+        self.ref_lbl.setStyleSheet("color:#51BF7F;font-size:10.5px;font-weight:600;border:none;background:transparent;")
         self.ref_lbl.setWordWrap(True)
         ref_clr = QPushButton("✕")
         ref_clr.setFixedSize(20, 20)
@@ -761,7 +761,7 @@ class AIEditorPanel(QWidget):
             card = QFrame()
             card.setStyleSheet(
                 f"QFrame {{ background: #1B212A; border: 1px solid #2D3745; border-left: 3px solid {pk['accent']}; border-radius: 7px; }}"
-                "QFrame:hover { border-color: #20D95B; }"
+                "QFrame:hover { border-color: #3EA76A; }"
             )
             cv = QVBoxLayout(card)
             cv.setContentsMargins(7, 6, 7, 6)
@@ -916,7 +916,7 @@ class AIEditorPanel(QWidget):
 
         self._cin_status = QLabel("")
         self._cin_status.setWordWrap(True)
-        self._cin_status.setStyleSheet("font-size:11px;color:#20D95B;font-weight:600;")
+        self._cin_status.setStyleSheet("font-size:11px;color:#3EA76A;font-weight:600;")
         root.addWidget(self._cin_status)
         self._kf_clipboard = None
         return page
@@ -1066,7 +1066,7 @@ class AIEditorPanel(QWidget):
 
         self._map_auto_content = QCheckBox("🧠 Auto-Understand Script / Audio (Full Animated Video)")
         self._map_auto_content.setChecked(True)
-        self._map_auto_content.setStyleSheet("font-size:11.5px;font-weight:700;color:#20D95B;")
+        self._map_auto_content.setStyleSheet("font-size:11.5px;font-weight:700;color:#3EA76A;")
         self._map_auto_content.setToolTip("Understands your script or listens to your Urdu/English audio to build unique multi-scene maps, charts, explosions, stats & journeys")
         root.addWidget(self._map_auto_content)
 
@@ -1148,7 +1148,7 @@ class AIEditorPanel(QWidget):
         self._map_adv_btn.setStyleSheet(
             "QPushButton { text-align: left; padding: 4px 8px; color: #9CA3AF; background: #161B22; "
             "border: 1px solid #2A313C; border-radius: 6px; font-size: 11px; }"
-            "QPushButton:hover { color: #F1F3F5; border-color: #20D95B; }"
+            "QPushButton:hover { color: #F1F3F5; border-color: #3EA76A; }"
         )
         root.addWidget(self._map_adv_btn)
 
@@ -1190,7 +1190,7 @@ class AIEditorPanel(QWidget):
 
         self._map_status = QLabel("")
         self._map_status.setWordWrap(True)
-        self._map_status.setStyleSheet("font-size:11px;color:#20D95B;font-weight:600;")
+        self._map_status.setStyleSheet("font-size:11px;color:#3EA76A;font-weight:600;")
         root.addWidget(self._map_status)
         root.addStretch(1)
         self._map_busy = False
@@ -1283,7 +1283,7 @@ class AIEditorPanel(QWidget):
             self._map_busy = False
             self._map_gen_btn.setEnabled(True)
             self._map_cancel_btn.setVisible(False)
-            self._map_status.setStyleSheet("font-size:11px;color:#20D95B;font-weight:600;")
+            self._map_status.setStyleSheet("font-size:11px;color:#3EA76A;font-weight:600;")
             self._map_status.setText(f"✔ Full {int(dur)}s map movie added to timeline: {os.path.basename(path)}")
             try:
                 t_start = 0.0 if (full_mode and tl_dur >= 2.0) else float(getattr(self.win, "_t", 0.0) or 0.0)
@@ -1445,7 +1445,7 @@ class AIEditorPanel(QWidget):
 
         self._doc_status = QLabel("")
         self._doc_status.setWordWrap(True)
-        self._doc_status.setStyleSheet("font-size:11px;color:#20D95B;font-weight:600;")
+        self._doc_status.setStyleSheet("font-size:11px;color:#3EA76A;font-weight:600;")
         self._doc_status.hide()
         root.addWidget(self._doc_status)
 
@@ -1462,7 +1462,7 @@ class AIEditorPanel(QWidget):
             card = QFrame()
             card.setStyleSheet(
                 f"QFrame {{ background: #1B212A; border: 1px solid #2D3745; border-left: 3px solid {pk['accent']}; border-radius: 8px; }}"
-                "QFrame:hover { border-color: #20D95B; }"
+                "QFrame:hover { border-color: #3EA76A; }"
             )
             cv = QVBoxLayout(card)
             cv.setContentsMargins(7, 6, 7, 6)
@@ -1673,7 +1673,7 @@ class AIEditorPanel(QWidget):
         else:
             self.conn_dot.setText("● Ready" if ready else "● Key Needed")
             self.conn_dot.setToolTip("AI Provider Status")
-        self.conn_dot.setStyleSheet(f"font-size:10px;font-weight:600;color:{'#16D94A' if ready else '#FBBF24'};")
+        self.conn_dot.setStyleSheet(f"font-size:10px;font-weight:600;color:{'#3BA166' if ready else '#FBBF24'};")
         self.vision_cb.setEnabled(supports_vision(cfg.provider_type, self.chat_model.currentText()))
 
     def _on_chat_model_changed(self, txt):

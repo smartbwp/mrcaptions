@@ -73,15 +73,15 @@ def _decode_pcm_mono(path: str) -> np.ndarray | None:
     # 2. FFmpeg subprocess fallback
     if arr is None:
         try:
-            from . import sequence as Q
-            ff = Q.ffmpeg_path() if hasattr(Q, "ffmpeg_path") else "ffmpeg"
+            from .paths import tool
+            ff = tool("ffmpeg")
             cmd = [ff, "-v", "error", "-i", path, "-vn", "-ac", "1", "-ar", str(SAMPLE_RATE), "-f", "f32le", "pipe:1"]
             si = None
             if os.name == "nt":
                 si = subprocess.STARTUPINFO()
                 si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
             cf = 0x08000000 if os.name == "nt" else 0
-            p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, startupinfo=si, creationflags=cf, timeout=30)
+            p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, startupinfo=si, creationflags=cf, timeout=600)
             if p.returncode == 0 and p.stdout:
                 arr = np.frombuffer(p.stdout, dtype=np.float32).copy()
         except Exception:
@@ -103,6 +103,14 @@ def prewarm_sources(paths):
     for p in paths or ():
         if p and os.path.isfile(p):
             ap = os.path.abspath(p)
+            try:
+                st = os.stat(ap)
+                key = (os.path.normcase(ap), float(st.st_mtime), int(st.st_size))
+            except OSError:
+                continue
+            with _PCM_LOCK:
+                if key in _PCM_CACHE:
+                    continue
             if ap not in _PREWARM_INFLIGHT:
                 _PREWARM_INFLIGHT.add(ap)
                 todo.append(ap)
@@ -120,7 +128,6 @@ def prewarm_sources(paths):
             pass
 
     threading.Thread(target=_run, daemon=True, name="SpectrumPrewarm").start()
-    return arr
 
 
 def _extract_window(pcm: np.ndarray, t_sec: float, size: int = FFT_SIZE) -> np.ndarray:

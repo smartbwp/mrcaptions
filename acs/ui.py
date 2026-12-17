@@ -4,6 +4,7 @@ import copy
 import json
 import os
 import subprocess
+import sys
 import threading
 import time
 import traceback
@@ -94,7 +95,7 @@ class StockBridge(QObject):
 
 class BrollCardDelegate(QStyledItemDelegate):
     """Dark video & image-card renderer for local MY B-ROLL, Pixabay, Pexels, and Google Images."""
-    BADGE_COLS = {"user": "#374151", "pixabay": "#2563EB", "pexels": "#16A34A", "google_images": "#D97706"}
+    BADGE_COLS = {"user": "#374151", "pixabay": "#2563EB", "pexels": "#328755", "google_images": "#D97706"}
     BADGE_TXT = {"user": "MY B-ROLL", "pixabay": "PIXABAY", "pexels": "PEXELS", "google_images": "GOOGLE IMG"}
 
     def __init__(self, parent=None):
@@ -133,7 +134,7 @@ class BrollCardDelegate(QStyledItemDelegate):
         hov = bool(option.state & QStyle.State_MouseOver)
         p.save()
         p.setRenderHint(QPainter.Antialiasing, True)
-        p.setPen(QPen(QColor("#16A34A") if sel else (QColor("#4B5563") if hov else QColor("#343A40")), 2 if sel else 1))
+        p.setPen(QPen(QColor("#328755") if sel else (QColor("#4B5563") if hov else QColor("#343A40")), 2 if sel else 1))
         p.setBrush(QColor("#242B33") if sel else QColor("#20252B"))
         p.drawRoundedRect(r, 7, 7)
 
@@ -239,7 +240,7 @@ class BrollCardDelegate(QStyledItemDelegate):
         f_sub.setPixelSize(10)
         p.setFont(f_sub)
         sub_s = it.get("tags") or ("✔ Synced" if it.get("local_path") else "Cloud · Click to preview")
-        p.setPen(QColor("#16A34A") if it.get("local_path") and not it.get("tags") else QColor("#A1A1AA"))
+        p.setPen(QColor("#328755") if it.get("local_path") and not it.get("tags") else QColor("#A1A1AA"))
         sr = QRectF(r.left() + 6, nr.bottom() + 2, r.width() - 12, 14)
         p.drawText(sr, Qt.AlignLeft | Qt.AlignVCenter, p.fontMetrics().elidedText(sub_s, Qt.ElideRight, int(sr.width())))
         p.restore()
@@ -344,7 +345,7 @@ class TransGridDelegate(QStyledItemDelegate):
         if sel:
             bx, by = tr_rect.right() - 10, tr_rect.top() + 10
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor("#16D94A"))
+            p.setBrush(QColor("#3BA166"))
             p.drawEllipse(QPointF(bx, by), 8.0, 8.0)
             chk = QPainterPath(QPointF(bx - 3.5, by + 0.5))
             chk.lineTo(bx - 1.0, by + 3.0)
@@ -638,14 +639,14 @@ class MediaList(QListWidget):
         r = self.viewport().rect().adjusted(10, 10, -10, -10)
         if self._hover:
             p.fillRect(r, QColor(91, 255, 58, 28))
-        p.setPen(QPen(QColor("#5BFF3A") if self._hover else QColor("#4a4a4a"), 2, Qt.DashLine))
+        p.setPen(QPen(QColor("#5DC387") if self._hover else QColor("#4a4a4a"), 2, Qt.DashLine))
         p.setBrush(Qt.NoBrush)
         p.drawRoundedRect(r, 12, 12)
         if self._empty():
             f = p.font()
             f.setPixelSize(40)
             p.setFont(f)
-            p.setPen(QColor("#5BFF3A"))
+            p.setPen(QColor("#5DC387"))
             p.drawText(r.adjusted(0, 0, 0, -r.height() // 3), Qt.AlignHCenter | Qt.AlignBottom, "⤓")
             f.setPixelSize(15)
             p.setFont(f)
@@ -732,13 +733,17 @@ class Bridge(QObject):
     failed = Signal(str)
 
 
+from .notify import missing as notify_missing, notify  # noqa: E402
+
+
 def run_bg(fn, bridge):
     def wrap():
         try:
             bridge.done.emit(fn())
         except Exception as e:  # report every error to the UI
             traceback.print_exc()
-            bridge.failed.emit(str(e))
+            bridge.exc = sys.exc_info()  # kept so a failure report can carry the real stack
+            bridge.failed.emit(str(e) or type(e).__name__)
     th = threading.Thread(target=wrap, daemon=True)
     th.start()
     return th
@@ -773,7 +778,7 @@ def glyph_icon(ch):
     """A tab icon from a symbol: grey normally, green when the tab is on (like CapCut's top bar)."""
     from PySide6.QtGui import QPixmap, QPainter, QFont
     ic = QIcon()
-    for mode, col in ((QIcon.Off, "#d6d6d6"), (QIcon.On, "#5BFF3A")):
+    for mode, col in ((QIcon.Off, "#d6d6d6"), (QIcon.On, "#5DC387")):
         pm = QPixmap(44, 44)
         pm.fill(Qt.transparent)
         p = QPainter(pm)
@@ -809,7 +814,7 @@ class RecordBar(QWidget):
         hl.addWidget(self.dot)
         hl.addWidget(self.lbl)
         hl.addWidget(b)
-        self.setStyleSheet("#recbar{background:#1b1b1b;border:1px solid #5BFF3A;border-radius:10px;}")
+        self.setStyleSheet("#recbar{background:#1b1b1b;border:1px solid #5DC387;border-radius:10px;}")
         self.tm = QTimer(self)
         self.tm.timeout.connect(self._tick)
         self.tm.start(500)
@@ -829,6 +834,14 @@ class RecordBar(QWidget):
         if getattr(self, "_d", None) is not None:
             self.move(e.globalPosition().toPoint() - self._d)
 
+
+
+class _AutoHideLabel(QLabel):
+    """A label that is hidden while it has no text (the top bar's media name showed as an empty box)."""
+
+    def setText(self, text):
+        super().setText(text)
+        self.setVisible(bool(text))
 
 class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
     lang_changed = Signal(str)
@@ -850,7 +863,9 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         else:
             self.resize(1280, 760)
         # Low-end / CPU-only PC auto-optimization (only if user hasn't set custom prefs yet)
-        if not media.gpu_encoder() or (os.cpu_count() or 2) <= 4:
+        # (gpu_encoder() runs up to 3 test encodes, so only on the first start, before these keys exist)
+        if ("half" not in settings or "export_fast" not in settings) and \
+                ((os.cpu_count() or 2) <= 4 or not media.gpu_encoder()):
             settings.setdefault("half", True)
             settings.setdefault("export_fast", True)
         self.media_path = None
@@ -936,6 +951,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         else:
             self.show_home(save=False)
         QTimer.singleShot(4000, self, lambda: self.check_updates(silent=True))
+        QTimer.singleShot(1500, self, self._check_tools)
         QTimer.singleShot(1200, self, self._offer_shortcut)
         from .system_guardian import GUARDIAN
         from .recovery_manager import RECOVERY
@@ -944,6 +960,8 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
             mode_pref=self.settings.get("perf_mode", "Auto"),
             auto_protect=self.settings.get("auto_protect", True),
         )
+        from .perf_profiles import apply_user_limits
+        apply_user_limits(self.settings)  # proxies on/off, export CPU and FFmpeg memory limits
         GUARDIAN.snapshot_updated.connect(self._guardian_pill_update)
         GUARDIAN.recovery_needed.connect(self._guardian_critical_checkpoint)
         self._pending_recovery = RECOVERY.detect_unclean_shutdown()
@@ -983,9 +1001,10 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         else:
             logo.setText(tr("app"))
         menu_btns = self._menus()
-        self.title = QLabel("")
+        self.title = _AutoHideLabel("")
         self.title.setObjectName("title")
         self.title.setAlignment(Qt.AlignCenter)
+        self.title.setVisible(False)
         self.lang_combo = QComboBox()
         for code, name in LANGS:
             self.lang_combo.addItem(name, code)
@@ -993,7 +1012,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         self.lang_combo.currentIndexChanged.connect(lambda i: self.lang_changed.emit(self.lang_combo.itemData(i)))
         from .tlicons import ui_icon, ui_pixmap
         home_btn = QPushButton("")
-        home_btn.setIcon(ui_icon("home", "#20D95B", 16))
+        home_btn.setIcon(ui_icon("home", "#3EA76A", 16))
         home_btn.setIconSize(QSize(16, 16))
         home_btn.setToolTip(tr("home"))
         home_btn.setObjectName("topicon")
@@ -1010,11 +1029,11 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         self.update_btn.hide()
         self.update_btn.clicked.connect(self.ask_update)
         self.guardian_btn = QPushButton(" Guardian")
-        self.guardian_btn.setIcon(ui_icon("shield", "#20D95B", 14))
+        self.guardian_btn.setIcon(ui_icon("shield", "#3EA76A", 14))
         self.guardian_btn.setIconSize(QSize(14, 14))
         self.guardian_btn.setToolTip("Open System Guardian & Performance Dashboard")
-        self.guardian_btn.setStyleSheet("QPushButton{background:#123D27;color:#20D95B;border:1px solid #247D45;border-radius:6px;padding:3px 10px;font-size:11px;font-weight:600;}"
-                                        "QPushButton:hover{border-color:#20D95B;background:#164A30;}")
+        self.guardian_btn.setStyleSheet("QPushButton{background:#123D27;color:#3EA76A;border:1px solid #2B764A;border-radius:6px;padding:3px 10px;font-size:11px;font-weight:600;}"
+                                        "QPushButton:hover{border-color:#3EA76A;background:#164A30;}")
         self.guardian_btn.clicked.connect(self.open_guardian)
         lang_ic = QLabel()
         lang_ic.setPixmap(ui_pixmap("globe", "#25C7E8", 15))
@@ -1054,8 +1073,8 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         rv.addWidget(vs, 1)
         self.status = QLabel("")
         self.status.setObjectName("status")
-        credit = QLabel('%s v%s · %s <a href="%s" style="color:#5BFF3A;text-decoration:none">%s</a> · '
-                        '<a href="%s" style="color:#5BFF3A;text-decoration:none">youtube.com/@SaeedBwp</a>'
+        credit = QLabel('%s v%s · %s <a href="%s" style="color:#5DC387;text-decoration:none">%s</a> · '
+                        '<a href="%s" style="color:#5DC387;text-decoration:none">youtube.com/@SaeedBwp</a>'
                         % (APP_NAME, __version__, tr("built_by"), CHANNEL_URL, AUTHOR, CHANNEL_URL))
         credit.setObjectName("status")
         credit.setTextFormat(Qt.RichText)
@@ -1076,7 +1095,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         self._bg_exp_bar = QFrame()
         self._bg_exp_bar.setObjectName("bgExportBar")
         self._bg_exp_bar.setStyleSheet(
-            "QFrame#bgExportBar{background:#111822;border-top:1px solid #247D45;padding:4px 12px;}"
+            "QFrame#bgExportBar{background:#111822;border-top:1px solid #2B764A;padding:4px 12px;}"
         )
         bxl = QHBoxLayout(self._bg_exp_bar)
         bxl.setContentsMargins(8, 3, 8, 3)
@@ -1090,11 +1109,11 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         self._bg_exp_prog.setFixedWidth(220)
         self._bg_exp_prog.setStyleSheet(
             "QProgressBar{background:#1D2430;border-radius:4px;border:1px solid #2C3644;}"
-            "QProgressBar::chunk{background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #20D95B,stop:1 #25C7E8);border-radius:4px;}"
+            "QProgressBar::chunk{background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #3EA76A,stop:1 #25C7E8);border-radius:4px;}"
         )
         self._bg_exp_open = QPushButton("↗  Open Export Window")
         self._bg_exp_open.setStyleSheet(
-            "QPushButton{background:#123D27;color:#5BFF3A;border:1px solid #247D45;border-radius:6px;padding:4px 12px;font-weight:600;}"
+            "QPushButton{background:#123D27;color:#5DC387;border:1px solid #2B764A;border-radius:6px;padding:4px 12px;font-weight:600;}"
             "QPushButton:hover{background:#185235;}"
         )
         self._bg_exp_open.clicked.connect(self._restore_bg_export)
@@ -1251,7 +1270,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         hm.addAction("🌐  Manual download (saeedai.com)",
                      lambda: QDesktopServices.openUrl(QUrl("https://saeedai.com/free-auto-caption-generator/")))
         hm.addAction("📦  GitHub Releases",
-                     lambda: QDesktopServices.openUrl(QUrl("https://github.com/%s/releases" % GITHUB_REPO)))
+                     lambda: QDesktopServices.openUrl(QUrl("https://github.com/%s/releases" % __import__("acs").GITHUB_REPO)))
         hm.addSeparator()
         hm.addAction("▶  Saeed Bwp (YouTube Channel)", lambda: QDesktopServices.openUrl(QUrl(CHANNEL_URL)))
         hm.addAction("ℹ  About " + APP_NAME, self.show_about_dialog)
@@ -1445,6 +1464,10 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
                 tabs.addWidget(sep, 0, Qt.AlignVCenter)
             b = QToolButton()
             b.setText(tr("tab_" + key))
+            _short = {"Transitions": "Trans", "Stickers": "Stick", "Captions": "Capt", "Effects": "FX",
+                      "Models": "Model", "Sounds": "SFX", "B-roll": "B-roll", "AI Editor": "AI"}.get(b.text())
+            if _short:
+                b.setProperty("shortText", _short)
             b.setIcon(nav_check_icon(key, size=19))
             b.setIconSize(QSize(19, 19))
             b.setCheckable(True)
@@ -2043,7 +2066,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
 
     def _pb_color(self):
         pb = self.ov.setdefault("progress", {"color": "#5BFF3A"})
-        c = QColorDialog.getColor(QColor(pb.get("color") or "#5BFF3A"), self, tr("color"))
+        c = QColorDialog.getColor(QColor(pb.get("color") or "#5DC387"), self, tr("color"))
         if c.isValid():
             self.push_undo()
             pb["color"] = c.name()
@@ -2272,9 +2295,6 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
             self.rec = A.Recorder(out, mic=mic.currentData() or None, hw=media.gpu_encoder())
         except Exception as e:
             QMessageBox.warning(self, tr("app"), str(e))
-            return
-        if kind == "v" and not info.get("has_video"):
-            QMessageBox.information(self, tr("app"), tr("no_video") if tr("no_video") != "no_video" else "Main track clip must be replaced with a video file.")
             return
         self.rec_bar = RecordBar(self.stop_recording)
         self.rec_bar.show()
@@ -2621,12 +2641,12 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
             #brollInfoBar {{ background: {DS.BG_CARD}; border: 1px solid {DS.BORDER}; border-radius: 8px; }}
             #brollBottomBar {{ background: {DS.BG_SECONDARY}; border-top: 1px solid {DS.BORDER}; border-radius: 8px; }}
             QPushButton#brollGreenBtn {{
-                background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #2BE863, stop:1 #13C644);
-                color: {DS.ACCENT_GREEN_DARK}; border: 1px solid #12B83F; border-radius: 6px;
+                background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #44B975, stop:1 #3A9C63);
+                color: {DS.ACCENT_GREEN_DARK}; border: 1px solid #37935D; border-radius: 6px;
                 padding: 0 14px; font-weight: 700; min-height: 30px;
             }}
-            QPushButton#brollGreenBtn:hover {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #45F078, stop:1 #1FD552); }}
-            QPushButton#brollGreenBtn:pressed {{ background: #12B83F; }}
+            QPushButton#brollGreenBtn:hover {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #5AC285, stop:1 #3DA468); }}
+            QPushButton#brollGreenBtn:pressed {{ background: #37935D; }}
             QPushButton#brollGreenBtn:disabled {{ background: #163b21; color: #64748b; border-color: #163b21; }}
             QPushButton#brollNeutralBtn {{
                 background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #1F262E, stop:1 {DS.SURFACE_RAISED});
@@ -2703,7 +2723,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         self.st_dir_lbl.setWordWrap(False)
         st_bl.addWidget(self.st_dir_lbl)
         self.st_sync_lbl = QLabel("● Synced")
-        self.st_sync_lbl.setStyleSheet("font-size:10px;font-weight:600;color:#16A34A;")
+        self.st_sync_lbl.setStyleSheet("font-size:10px;font-weight:600;color:#328755;")
         st_bl.addWidget(self.st_sync_lbl)
         sbl.addWidget(st_box)
         root_h.addWidget(sb, 0)
@@ -3016,7 +3036,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         self.st_dir_lbl.setToolTip(f"User/Pixabay/Pexels B-Roll root:\n{root}")
         if hasattr(self, "st_sync_lbl"):
             self.st_sync_lbl.setText("● Synced")
-            self.st_sync_lbl.setStyleSheet("font-size:10px;font-weight:600;color:#16A34A;")
+            self.st_sync_lbl.setStyleSheet("font-size:10px;font-weight:600;color:#328755;")
         watched = self._broll_watcher.directories()
         if watched:
             self._broll_watcher.removePaths(watched)
@@ -3078,7 +3098,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         if isinstance(res, dict) and res.get("ok"):
             if hasattr(self, "st_sync_lbl"):
                 self.st_sync_lbl.setText(f"● Synced ({res.get('scanned', 0)})")
-                self.st_sync_lbl.setStyleSheet("font-size:10px;font-weight:600;color:#16A34A;")
+                self.st_sync_lbl.setStyleSheet("font-size:10px;font-weight:600;color:#328755;")
             if res.get("scanned"):
                 self.st_info.setText(f"Library synced: {res['scanned']} asset(s) ({res.get('missing', 0)} missing)")
 
@@ -3296,7 +3316,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
             self.st_player.play(lp or it["preview"])
         page = it.get("page") or stock.SITES.get(it.get("source"), "")
         by = it.get("by") or it.get("source", "").capitalize()
-        self.st_info.setText(f'{it.get("filename", "")} · <a style="color:#16A34A" href="{page}">{by}</a>' if page else (it.get("filename", "")))
+        self.st_info.setText(f'{it.get("filename", "")} · <a style="color:#328755" href="{page}">{by}</a>' if page else (it.get("filename", "")))
         self._broll_update_selection_ui()
         if not lp and it.get("source") in ("pexels", "pixabay"):
             self._stock_fetch(it)
@@ -3999,7 +4019,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
             f = QFont("Segoe UI Emoji")
             f.setPixelSize(54)
             p.setFont(f)
-            p.setPen(QColor("#5BFF3A") if not info.get("has_video") else QColor("#888"))
+            p.setPen(QColor("#5DC387") if not info.get("has_video") else QColor("#888"))
             p.drawText(QRectF(0, 0, W, H), Qt.AlignCenter, "♪" if not info.get("has_video") else "🎞")
         f = QFont("Segoe UI")
         f.setPixelSize(24)
@@ -4041,8 +4061,8 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         from .tlicons import ui_icon
         self.side.setIconSize(QSize(15, 15))
         _side_ic_map = {
-            "auto": ("bolt", "#20D95B"),
-            "_tpl": ("layout", "#20D95B"),
+            "auto": ("bolt", "#3EA76A"),
+            "_tpl": ("layout", "#3EA76A"),
             "Favorites": ("star", "#FACC15"),
             "All": ("grid", "#B4C0CE"),
             "Mine": ("folder", "#B4C0CE"),
@@ -4052,9 +4072,9 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
             "Documentary": ("doc", "#B4C0CE"),
             "Gaming": ("gamepad", "#B4C0CE"),
             "Meme": ("smile", "#B4C0CE"),
-            "NEW": ("sparkle", "#20D95B"),
+            "NEW": ("sparkle", "#3EA76A"),
             "Hits": ("chart", "#B4C0CE"),
-            "Viral Shorts": ("bolt", "#20D95B"),
+            "Viral Shorts": ("bolt", "#3EA76A"),
         }
         self.tpl_open = bool(getattr(self, "settings", {}).get("captions_templates_expanded", True))
         self.side_keys = ["auto", "_tpl", "Favorites", "All"] + templates.CATEGORIES
@@ -4066,7 +4086,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
             it.setIcon(ui_icon(ic_n, ic_c, 15))
             if k == "_tpl":
                 it.setFlags(Qt.ItemIsEnabled)  # clickable, not selectable: folds / unfolds the template list
-                it.setForeground(QColor("#20D95B"))
+                it.setForeground(QColor("#3EA76A"))
             self.side.addItem(it)
             if k not in ("auto", "_tpl"):
                 it.setHidden(not self.tpl_open)
@@ -4124,7 +4144,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         self.tpl_info = QLabel("Template")
         self.tpl_info.setWordWrap(True)
         self.tpl_info.setMinimumWidth(0)
-        self.tpl_info.setStyleSheet("color:#20D95B;font-size:11px;font-weight:600;")
+        self.tpl_info.setStyleSheet("color:#3EA76A;font-size:11px;font-weight:600;")
         self.tpl_sfx_on = QCheckBox("SFX")
         self.tpl_sfx_on.setChecked(self.settings.get("tpl_sfx_on", False))
         self.tpl_sfx_pick = QComboBox()
@@ -4221,7 +4241,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
             "QFrame#capCard QLabel{background:transparent;border:none;color:#cbd5e1;font-size:12px;font-weight:500;}"
             "QFrame#capCard QComboBox, QFrame#capCard QSpinBox{"
             "background:#1d2327;color:#f1f5f9;border:1px solid #303a35;border-radius:7px;padding:4px 10px;font-size:12px;}"
-            "QFrame#capCard QComboBox:hover, QFrame#capCard QSpinBox:hover{border-color:#16D94A;}"
+            "QFrame#capCard QComboBox:hover, QFrame#capCard QSpinBox:hover{border-color:#3BA166;}"
         )
         settings_card.setObjectName("capCard")
         sc_lay = QVBoxLayout(settings_card)
@@ -4291,7 +4311,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         self.tip_box = QFrame()
         self.tip_box.setObjectName("tipBox")
         self.tip_box.setStyleSheet(
-            "QFrame#tipBox{background:#141b15;border:1px solid #3FD425;border-radius:10px;}"
+            "QFrame#tipBox{background:#141b15;border:1px solid #3EA76A;border-radius:10px;}"
             "QLabel{border:none;background:transparent;}"
         )
         th = QHBoxLayout(self.tip_box)
@@ -4417,7 +4437,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         self.vname = QComboBox()
         self.vname.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self._fish_popular = []
-        vclone_btn = QToolButton()
+        vclone_btn = self.vclone_btn = QToolButton()
         vclone_btn.setText("🎙 Clone...")
         vclone_btn.setToolTip("Clone any voice from a 5-25s audio/video sample")
         vclone_btn.clicked.connect(self._clone_voice_dlg)
@@ -4603,6 +4623,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         name, ok = QInputDialog.getText(self, "Clone Voice", "Name for this cloned voice:", text="My Voice")
         if not ok or not name.strip():
             return
+        ref_txt = ""
         if is_fish:
             ref_txt, ok2 = QInputDialog.getText(
                 self, "Clone Voice (Fish Audio)",
@@ -4610,33 +4631,55 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
                 text="")
             if not ok2:
                 return
-            from . import fish_audio
-            try:
-                prof = fish_audio.create_clone(name.strip(), p, ref_txt.strip())
-                self._vname_fill()
-                idx = self.vname.findData("fishclone:" + prof["name"])
-                if idx >= 0:
-                    self.vname.setCurrentIndex(idx)
-                msg = f"Fish Audio voice cloned: {prof['name']} (ready to generate speech!)"
-                self.vlog.setText("✔ " + msg)
-                QMessageBox.information(self, "Clone Voice", msg)
-            except Exception as e:
-                QMessageBox.warning(self, "Clone Voice", str(e))
+        if self.voice_busy:
             return
-        from . import voiceclone
-        try:
-            prof = voiceclone.create_clone(name.strip(), p)
+        # the sample is cut and analysed off the UI thread, with a busy bar, so the app never freezes here
+        self.voice_busy = True
+        self.vclone_btn.setEnabled(False)
+        self.vgen.setEnabled(False)
+        self.vprog.setRange(0, 0)
+        self.vprog.show()
+        self.vlog.setText("🎙 Cloning voice from %s ..." % os.path.basename(p))
+        br = Bridge(self)
+
+        def job():
+            if is_fish:
+                from . import fish_audio
+                return "fishclone:", fish_audio.create_clone(name.strip(), p, ref_txt.strip())
+            from . import voiceclone
+            return "clone:", voiceclone.create_clone(name.strip(), p)
+
+        def end():
+            self.voice_busy = False
+            self.vclone_btn.setEnabled(True)
+            self.vgen.setEnabled(True)
+            self.vprog.setRange(0, 1000)
+            self.vprog.hide()
+
+        def done(res):
+            end()
+            kind, prof = res
             self._vname_fill()
-            idx = self.vname.findData("clone:" + prof["name"])
+            idx = self.vname.findData(kind + prof["name"])
             if idx >= 0:
                 self.vname.setCurrentIndex(idx)
-            msg = "Voice cloned: %s (base: %s, pitch: %g Hz)" % (prof["name"], prof["base"], prof["f0"])
+            if kind == "fishclone:":
+                msg = f"Fish Audio voice cloned: {prof['name']} (ready to generate speech!)"
+            else:
+                msg = "Voice cloned: %s (base: %s, pitch: %g Hz)" % (prof["name"], prof["base"], prof["f0"])
             self.vlog.setText("✔ " + msg)
-            if not tts.installed():
+            if kind == "clone:" and not tts.installed():
                 msg += "\n\nNote: Download the Libra-TTS voice model in the Voice tab (or Models) to generate speech with it."
-            QMessageBox.information(self, "Clone Voice", msg)
-        except Exception as e:
-            QMessageBox.warning(self, "Clone Voice", str(e))
+            notify(self, "Voice cloned", msg, "ok")
+
+        def failed(m):
+            end()
+            self.vlog.setText("✖ " + m[:300])
+            QMessageBox.warning(self, "Clone Voice", m[:600])
+        br.done.connect(done)
+        br.failed.connect(failed)
+        self._vcbr = br
+        run_bg(job, br)
 
     def _delete_cloned_voice(self):
         data = self.vname.currentData() or ""
@@ -4662,6 +4705,10 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
             QMessageBox.information(self, tr("app"), tr("voice_text"))
             return
         is_fish = hasattr(self, "vengine") and self.vengine.currentData() == "fish"
+        if not is_fish and not tts.installed():
+            self.refresh_voice()
+            self._need_voice_model(then=self.make_voice)
+            return
         self.settings.update(
             voice_engine="fish" if is_fish else "libra",
             voice_text=text[:20000],
@@ -4717,9 +4764,12 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
             base_v = cprof["base"] if cprof else voice
             a, sr = tts.synthesize(text, lang, base_v, style, pace, on_progress=br.progress.emit,
                                    cancel=self.voice_cancel)
+            br.progress.emit(0.97, "Saving the voice-over...")
             tts.save(a, sr, path, speed)
             if cprof:
+                br.progress.emit(0.98, "Applying the cloned voice...")
                 voiceclone.apply_clone(path, cprof, sr)
+            br.progress.emit(1.0, "Done")
             return path, len(a) / sr / speed
         br.done.connect(self._voice_done)
         br.failed.connect(self._voice_failed)
@@ -4891,7 +4941,10 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         plbl = QLabel(tr("player"))
         plbl.setStyleSheet("font-size:12px;font-weight:700;color:#E6EDF3;letter-spacing:0.4px;background:transparent;border:none;")
         phl.addWidget(plbl)
-        phl.addWidget(self.view_qual_in)
+        # Preview quality lives in Project Details (and the viewer menu); showing it here as well
+        # repeated the same choice twice on screen.
+        self.view_qual_in.setParent(phdr)
+        self.view_qual_in.hide()
         phl.addStretch(1)
         phl.addWidget(self.ratio_in)
         phl.addWidget(self.fit_in)
@@ -4927,7 +4980,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         self.time_lbl.setObjectName("time")
         self.time_lbl.setStyleSheet(
             "font-family:'Cascadia Mono','Consolas',monospace;font-size:11px;font-weight:700;"
-            "color:#20D95B;background:transparent;border:none;padding:0 2px;"
+            "color:#3EA76A;background:transparent;border:none;padding:0 2px;"
         )
         self.pos_slider = QSlider(Qt.Horizontal)
         self.pos_slider.setRange(0, 1000)
@@ -4972,8 +5025,8 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         self.play_speed_btn.setMenu(self._sp_menu)
         self.play_btn.setObjectName("playbig")
         self.play_btn.setStyleSheet(
-            "QPushButton#playbig{background:#20D95B;color:#042611;border:none;border-radius:16px;font-size:13px;font-weight:800;padding:0;}"
-            "QPushButton#playbig:hover{background:#3CF076;}"
+            "QPushButton#playbig{background:#3EA76A;color:#042611;border:none;border-radius:16px;font-size:13px;font-weight:800;padding:0;}"
+            "QPushButton#playbig:hover{background:#54C081;}"
         )
         v.addLayout(h(self.pos_slider, margins=(10, 2, 10, 0)))
         # CapCut-exact single-row transport bar (Timecode | Transport | Loop + Speed + Fullscreen)
@@ -4999,6 +5052,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         tbl.addWidget(self.play_speed_btn)
         tbl.addWidget(self.player_fs_btn)
         self.ratio_in.setToolTip(tr("ratio"))
+        self.fit_in.setToolTip(tr("fit_tip"))
         v.addWidget(tbar)
         f.setMinimumWidth(340)
         return f
@@ -5255,8 +5309,8 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         self.det_proj_btn.setToolTip("Switch between Project Details and Clip/Object Inspector")
         self.det_proj_btn.setStyleSheet(
             "QToolButton{background:#181D25;color:#98A6B8;border:1px solid #252D38;border-radius:5px;padding:1px 8px;font-size:11px;font-weight:600;}"
-            "QToolButton:hover{color:#F1F3F5;border-color:#20D95B;}"
-            "QToolButton:checked{background:#102B1B;color:#20D95B;border-color:#20D95B;}"
+            "QToolButton:hover{color:#F1F3F5;border-color:#3EA76A;}"
+            "QToolButton:checked{background:#102B1B;color:#3EA76A;border-color:#3EA76A;}"
         )
         self.det_proj_btn.toggled.connect(self._toggle_project_details)
         dhl.addWidget(self.det_ctx_lbl, 1)
@@ -5587,19 +5641,26 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
             rb.setCursor(Qt.PointingHandCursor)
             rb.setStyleSheet(
                 "QPushButton{background:#161B23;color:#B8C4D0;border:1px solid #262E3A;border-radius:6px;padding:2px 6px;font-size:11px;font-weight:600;}"
-                "QPushButton:hover{border-color:#20D95B;color:#FFFFFF;}"
-                "QPushButton:checked{background:#102B1B;color:#20D95B;border-color:#20D95B;}"
+                "QPushButton:hover{border-color:#3EA76A;color:#FFFFFF;}"
+                "QPushButton:checked{background:#102B1B;color:#3EA76A;border-color:#3EA76A;}"
             )
             rb.clicked.connect(lambda _=False, k=rk: self._pd_set_ratio(k))
             rl.addWidget(rb)
             self._pd_ratio_btns[rk] = rb
         form.addRow("Ratio", rw)
+        self._pd_ratio_row = rw
 
         self._pd_fit = QComboBox()
         for fk in ("blur", "fit", "fill"):
             self._pd_fit.addItem(tr("fit_" + fk), fk)
         self._pd_fit.currentIndexChanged.connect(lambda i: self.fit_in.setCurrentIndex(i) if hasattr(self, "fit_in") else None)
         form.addRow("Canvas Fit", self._pd_fit)
+        # Ratio and canvas fit already sit in the player header, right above the video; one place is enough.
+        for _w in (rw, self._pd_fit):
+            try:
+                form.setRowVisible(_w, False)
+            except Exception:
+                pass
 
         self._pd_qual = QComboBox()
         for qlbl, qval in (("Auto (Smart)", "auto"), ("Full (1080p+)", "full"), ("Balanced (720p)", "half"), ("Low-End PC (480p)", "quarter")):
@@ -5615,7 +5676,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         cl.setContentsMargins(10, 10, 10, 10)
         cl.setSpacing(6)
         ct = QLabel("TIMELINE & ENGINE")
-        ct.setStyleSheet("font-size:10px;font-weight:700;color:#20D95B;letter-spacing:0.8px;border:none;")
+        ct.setStyleSheet("font-size:10px;font-weight:700;color:#3EA76A;letter-spacing:0.8px;border:none;")
         cl.addWidget(ct)
         self._pd_stats = QLabel("Duration: 00:00  ·  Clips: 0  ·  Captions: 0\nGPU Engine: OpenGL GLSL Shaders (36 FX Ready)")
         self._pd_stats.setWordWrap(True)
@@ -5819,7 +5880,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
             db.setCursor(Qt.PointingHandCursor)
             db.setStyleSheet(
                 "QPushButton{background:#1c2125;color:#cbd5e1;border:1px solid #30373d;border-radius:6px;padding:0 12px;font-weight:700;}"
-                "QPushButton:checked{background:#16D94A;color:#052e16;border-color:#16D94A;}"
+                "QPushButton:checked{background:#3BA166;color:#052e16;border-color:#3BA166;}"
             )
         dr_l.addWidget(self.td_dir_a)
         dr_l.addWidget(self.td_dir_b)
@@ -6183,6 +6244,11 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         self.b_mode.addItem(tr("bgrm_off"), "off")
         if BR.available():
             self.b_mode.addItem(tr("bgrm_ai"), "ai")
+        else:  # the AI cut-out file is missing: show it greyed out with the reason, not hidden
+            self.b_mode.addItem(tr("bgrm_ai") + "  (file missing: reinstall MrCaptions)", "ai_missing")
+            it = self.b_mode.model().item(self.b_mode.count() - 1)
+            if it is not None:
+                it.setEnabled(False)
         self.b_mode.addItem(tr("bgrm_key"), "key")
         f.addRow(tr("bgrm_mode"), self.b_mode)
         self.b_key = QPushButton("#00FF00")
@@ -6535,7 +6601,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
             img.setStyleSheet("background:#000; border-radius:8px; padding:6px")
             v.addWidget(img)
         about = QLabel('<b>%s</b> v%s<br>%s<br><br><b>%s</b><br>%s <b>%s</b> - '
-                       '<a href="%s" style="color:#5BFF3A">youtube.com/@SaeedBwp</a>'
+                       '<a href="%s" style="color:#5DC387">youtube.com/@SaeedBwp</a>'
                        % (APP_NAME, __version__, tr("about_text"), tr("about_us"), tr("about_us_text"), AUTHOR,
                           CHANNEL_URL))
         if lang() in ("ur", "ar", "fa"):
@@ -6552,6 +6618,15 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         self.upd_notify.toggled.connect(lambda on: (self.settings.__setitem__("update_notify", bool(on)),
                                                     save_settings(self.settings)))
         v.addWidget(self.upd_notify)
+        self.usage_stats = QCheckBox(tr("usage_stats"))
+        self.usage_stats.setChecked(self.settings.get("usage_stats", True))
+        self.usage_stats.toggled.connect(lambda on: (self.settings.__setitem__("usage_stats", bool(on)),
+                                                     save_settings(self.settings)))
+        v.addWidget(self.usage_stats)
+        us_hint = QLabel(tr("usage_stats_hint"))
+        us_hint.setWordWrap(True)
+        us_hint.setObjectName("hint")
+        v.addWidget(us_hint)
         line = QFrame()
         line.setFrameShape(QFrame.HLine)
         line.setStyleSheet("color:#333")
@@ -6579,7 +6654,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         cp = QPushButton(tr("req_copy"))
         cp.clicked.connect(self.copy_request)
         v.addLayout(h(cp, "stretch", send))
-        alt = QLabel('<a href="%s" style="color:#5BFF3A">%s</a>' % (CHANNEL_URL, tr("req_youtube")))
+        alt = QLabel('<a href="%s" style="color:#5DC387">%s</a>' % (CHANNEL_URL, tr("req_youtube")))
         alt.setOpenExternalLinks(True)
         alt.setWordWrap(True)
         alt.setObjectName("hint")
@@ -6637,9 +6712,9 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         self.tl_drop_btn.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         self.tl_drop_btn.setToolTip(tr("timelines"))
         self.tl_drop_btn.setStyleSheet(
-            "QToolButton{background:#123D27;color:#F1F3F5;border:1px solid #247D45;border-radius:6px;"
+            "QToolButton{background:#123D27;color:#F1F3F5;border:1px solid #2B764A;border-radius:6px;"
             "padding:3px 10px;font-size:11.5px;font-weight:600;}"
-            "QToolButton:hover{background:#174B30;border-color:#20D95B;}"
+            "QToolButton:hover{background:#174B30;border-color:#3EA76A;}"
         )
         self.tl_drop_btn.clicked.connect(
             lambda: self._tl_tab_menu(self.tl_cur, self.tl_drop_btn.mapToGlobal(self.tl_drop_btn.rect().bottomLeft()), True))
@@ -6650,7 +6725,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         add.setFixedSize(26, 26)
         add.setStyleSheet(
             "QToolButton{background:#252C34;border:1px solid #343D47;border-radius:6px;padding:0;}"
-            "QToolButton:hover{background:#2C353F;border-color:#247D45;}"
+            "QToolButton:hover{background:#2C353F;border-color:#2B764A;}"
         )
         add.clicked.connect(self.new_timeline)
         hb.addWidget(self.tl_drop_btn)
@@ -6909,8 +6984,8 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
             "QToolButton{background:#252C34;color:#A0A9B4;"
             "border:1px solid #343D47;border-radius:6px;padding:2px 3px;font-size:10px;font-weight:600;}"
             "QToolButton:hover{background:#2C353F;color:#F1F3F5;border-color:#44505E;}"
-            "QToolButton:pressed{background:#123D27;border-color:#247D45;}"
-            "QToolButton:checked{background:#123D27;color:#20D95B;border:1px solid #247D45;}"
+            "QToolButton:pressed{background:#123D27;border-color:#2B764A;}"
+            "QToolButton:checked{background:#123D27;color:#3EA76A;border:1px solid #2B764A;}"
             "QToolButton:disabled{color:#5A6470;border-color:#2A313A;background:#1D2229;}"
             "QToolButton::menu-indicator{image:none;width:0;}"
         )
@@ -6919,12 +6994,12 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
             "QToolButton{background:#252C34;color:#A0A9B4;border:1px solid #343D47;border-radius:6px;"
             "padding:0 8px;font-size:10.5px;font-weight:600;}"
             "QToolButton:hover{border-color:#44505E;color:#F1F3F5;}"
-            "QToolButton:checked{background:#123D27;color:#20D95B;border:1px solid #247D45;}"
+            "QToolButton:checked{background:#123D27;color:#3EA76A;border:1px solid #2B764A;}"
         )
         slider_css = (
             "QSlider::groove:horizontal{height:4px;background:#343D47;border-radius:2px;}"
-            "QSlider::sub-page:horizontal{background:#20D95B;border-radius:2px;}"
-            "QSlider::handle:horizontal{background:#F1F3F5;width:11px;height:11px;margin:-4px 0;border-radius:5px;border:1px solid #20D95B;}"
+            "QSlider::sub-page:horizontal{background:#3EA76A;border-radius:2px;}"
+            "QSlider::handle:horizontal{background:#F1F3F5;width:11px;height:11px;margin:-4px 0;border-radius:5px;border:1px solid #3EA76A;}"
         )
 
         # Centralized No-Duplicate Tool Registry (unique id; bar=True -> main toolbar, bar=False -> More menu ONLY)
@@ -7061,7 +7136,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
                        "filler_tool", "remove_bg", "auto_adjust", "enhance_visual", "extract_audio", "enhance_audio"):
                 self.quick_btns[tid] = act
         more_menu.addSeparator()
-        for key, sc, default in (("preview_axis", "S", False), ("safe_zone", "", False), ("cat_playhead", "", True)):
+        for key, sc, default in (("preview_axis", "S", False), ("safe_zone", "", False), ("cat_playhead", "", False)):
             lbl_txt = "Cat Playhead" if key == "cat_playhead" else ("%s%s" % (tr(key), ("  (%s)" % sc) if sc else ""))
             act = more_menu.addAction(lbl_txt)
             act.setCheckable(True)
@@ -7275,6 +7350,9 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         QTimer.singleShot(0, self._relayout_tl_toolbar)
         f.setMinimumWidth(320)
         self.tl = Timeline()
+        self.tl.want_strip = self._want_strip
+        from .resource_budget import BUDGET as _BUDGET
+        _BUDGET.add_trim_hook(self._trim_view_caches)
         self.tl.show_waveform = bool(self.settings.get("waveform", True))
         self.zoom.setValue(self._pps_slider(80.0))
         self.tl.placeholder = tr("drag_material")
@@ -7341,6 +7419,8 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         # tracks scroll vertically (heads follow the scrollbar), so the timeline no longer forces
         # every track to be visible and the editor fits 1366x768 / 1280x720 screens
         self.tl_scroll.setMinimumHeight(150)
+        from .widgets import ResizeRelay
+        self._tl_vp_relay = ResizeRelay(self.tl_scroll.viewport(), self.tl._resize)
         from .widgets import TrackHeads
         self.heads = TrackHeads(self.tl, self.tl_scroll)
         self.heads.toggled.connect(self._track_toggle)
@@ -7355,7 +7435,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         v.addWidget(row, 1)
         from .widgets import CatPlayheadOverlay
         self.cat_ph = CatPlayheadOverlay(f, self.tl, self.tl_scroll, self.heads, row)
-        self.cat_ph.set_enabled(bool(self.settings.get("cat_playhead", True)))
+        self.cat_ph.set_enabled(bool(self.settings.get("cat_playhead", False)))
         self.tl_scroll.horizontalScrollBar().valueChanged.connect(lambda _v: self.cat_ph.sync_pos())
         self.tl.zoomed.connect(lambda _p: self.cat_ph.sync_pos())
         self.tl_info_lbl = QLabel("Duration: 0m 00s  |  Selected: --  |  Clips: 0")
@@ -7452,6 +7532,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         self.tl_info_lbl.setText("Duration: %dm %02ds  |  Selected: %s  |  Clips: %d" % (dm, ds, sel_txt, nclips))
 
     def _shortcuts(self):
+        self._nav_shortcuts = []
         for key, fn in (("Space", self.toggle_play), ("Ctrl+Z", self.undo), ("Ctrl+Y", self.redo),
                         ("Ctrl+Shift+Z", self.redo), ("Delete", self.delete_any), ("Ctrl+B", self.split_any),
                         ("Ctrl+C", self.copy_clip), ("Ctrl+X", self.cut_clip), ("Ctrl+V", self.paste_clip),
@@ -7466,10 +7547,45 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
                         ("M", self.add_marker), ("Ctrl+G", self.group_clips), ("Ctrl+Shift+G", self.ungroup_clips),
                         ("Ctrl+Alt+C", lambda: self.copy_attrs()), ("Ctrl+Alt+V", self.paste_attrs),
                         ("Alt+K", self.toggle_kf_graph), ("Ctrl+J", self.match_cut),
-                        ("Left", lambda: self.seek(self.cur_t() - 1)), ("Right", lambda: self.seek(self.cur_t() + 1))):
+                        ("Left", lambda: self.step_frames(-1)), ("Right", lambda: self.step_frames(1)),
+                        ("Shift+Left", lambda: self.seek(max(0.0, self.cur_t() - 1))),
+                        ("Shift+Right", lambda: self.seek(min(self.duration(), self.cur_t() + 1))),
+                        ("Up", lambda: self.jump_edit(-1)), ("Down", lambda: self.jump_edit(1)),
+                        ("Home", lambda: self.seek(0.0)), ("End", lambda: self.seek(self.duration()))):
             s = QShortcut(QKeySequence(key), self)
             s.setContext(Qt.WindowShortcut)
             s.activated.connect(lambda fn=fn: None if self._typing() else fn())
+            if key in self._NAV_KEYS:
+                self._nav_shortcuts.append(s)
+        QApplication.instance().focusChanged.connect(self._nav_keys_focus)
+
+    # keys that lists, sliders, combo boxes and text boxes use themselves: while one of them has the focus these
+    # shortcuts stand aside (they used to swallow the arrow / Delete keys there)
+    _NAV_KEYS = ("Left", "Right", "Shift+Left", "Shift+Right", "Up", "Down", "Home", "End", "Delete", "Backspace")
+
+    def _nav_keys_focus(self, _old, new):
+        from PySide6.QtWidgets import QAbstractItemView, QAbstractSlider, QAbstractSpinBox, QComboBox, QTextEdit
+        busy = isinstance(new, (QAbstractItemView, QAbstractSlider, QAbstractSpinBox, QComboBox, QTextEdit,
+                                QLineEdit, QPlainTextEdit))
+        for s in getattr(self, "_nav_shortcuts", []):
+            s.setEnabled(not busy)
+
+    def step_frames(self, n):
+        """Left / Right: one frame back / forward (Shift: one second), like other editors."""
+        fps = max(1.0, float(getattr(self.tl, "fps", 30.0) or 30.0))
+        f = round(self.cur_t() * fps) + n
+        self.seek(max(0.0, min(self.duration(), f / fps)))
+
+    def jump_edit(self, d):
+        """Up / Down: the playhead jumps to the previous / next cut on the timeline (clip and caption edges)."""
+        t = self.cur_t()
+        pts = sorted({round(p, 3) for p in self.tl._snap_points()[1:] if 0.0 <= p <= self.duration()} | {0.0, round(self.duration(), 3)})
+        if d < 0:
+            cand = [p for p in pts if p < t - 1e-3]
+            self.seek(cand[-1] if cand else 0.0)
+        else:
+            cand = [p for p in pts if p > t + 1e-3]
+            self.seek(cand[0] if cand else self.duration())
 
     def _typing(self):
         w = self.focusWidget()
@@ -7940,6 +8056,8 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         self.tl.csel = ("", -1)
         self._t = 0.0
         self._seq_changed()
+        # the whole video in view, like other editors (a 3-hour file opened at 80 px/s showed only 12 seconds)
+        QTimer.singleShot(0, self.zoom_fit)
         self._tab("captions")
         self.side.setCurrentRow(0)
 
@@ -7954,6 +8072,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         paths = [p for p in paths if p and os.path.isfile(p)]
         if not paths:
             return
+        media.probe_many(paths)  # fills the probe cache in parallel; the loop below then reads it instantly
         if not self.clips and not self.aclips and row in ("auto", "v", "end"):
             first_v = next((p for p in paths if not Q.is_image(p) and media.probe(p).get("has_video")), None)
             if first_v is not None:
@@ -8198,6 +8317,75 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
             on_done=lambda res, b=br: res and b.done.emit(res),
         )
 
+    def _trim_view_caches(self, keep=0.3):
+        """Memory guardian: shrink the timeline filmstrip/thumbnail/waveform caches and preview caches."""
+        tl = getattr(self, "tl", None)
+        if tl is not None:
+            for od in (getattr(tl, "strip", None),):
+                if od is not None:
+                    n = int(len(od) * keep)
+                    while len(od) > n:
+                        od.popitem(last=False)
+            for d in (getattr(tl, "thumbs", None), getattr(tl, "_wave_cache", None)):
+                if isinstance(d, dict) and d:
+                    n = int(len(d) * keep)
+                    for k in list(d.keys())[:len(d) - n]:
+                        d.pop(k, None)
+            tl.update()
+        v = getattr(self, "view", None)
+        if v is not None and isinstance(getattr(v, "_fx_cache", None), dict):
+            n = int(len(v._fx_cache) * keep)
+            for k in list(v._fx_cache.keys())[:len(v._fx_cache) - n]:
+                v._fx_cache.pop(k, None)
+        if keep <= 0.2 and isinstance(getattr(self, "_thumb_cache", None), dict):
+            self._thumb_cache.clear()
+
+    def _want_strip(self, src, t, key):
+        """A filmstrip frame the timeline wants: loaded in the background, a few at a time, skipped if it has
+        scrolled off screen before its turn (a 3-hour clip never makes thousands of frames)."""
+        pend = self.__dict__.setdefault("_strip_pending", set())
+        if key in pend or len(pend) >= 12:
+            return
+        from .task_scheduler import P_THUMBNAIL, SCHEDULER
+        pend.add(key)
+        br = Bridge(self)
+        self.__dict__.setdefault("_strip_bridges", {})[key] = br
+
+        def job(cancel, src=src, t=t, key=key):
+            if cancel.is_set() or key not in self.tl._strip_seen:
+                return "stale"
+            from .paths import tool
+            r = media.run([tool("ffmpeg"), "-v", "error", "-ss", "%.2f" % (t + 0.05), "-i", src, "-frames:v", "1",
+                           "-vf", "scale=-2:72", "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "6", "-"])
+            return r.stdout or None
+
+        def done(data, key=key):
+            pend.discard(key)
+            self._strip_bridges.pop(key, None)
+            if data == "stale":  # scrolled away before its turn: asked again when it is back on screen
+                return
+            if not data:  # this frame cannot be read: keep the first frame there, never ask again
+                self.tl.strip_fail.add(key)
+            else:
+                img = QImage()
+                img.loadFromData(data)
+                if not img.isNull():
+                    self.tl.strip[key] = img
+                    from .resource_budget import BUDGET as _B
+                    while len(self.tl.strip) > max(120, min(600, _B.thumb_items * 2)):
+                        self.tl.strip.popitem(last=False)
+            self.tl.update()  # the next paint asks again for what is still missing on screen
+        br.done.connect(done)
+        if self.tl.want_strip is None:
+            return
+        tid = SCHEDULER.submit("Filmstrip", job, priority=P_THUMBNAIL, subsystem="thumbs",
+                               dedupe_key="strip:%s:%.2f" % key, est_mb=4.0,
+                               on_done=lambda res, b=br: b.done.emit(res),
+                               on_error=lambda *_a, b=br: b.done.emit(None))
+        if not tid:
+            pend.discard(key)
+            self._strip_bridges.pop(key, None)
+
     def _clip_selected(self, kind, i):
         self.csel = (kind, i)
         if i >= 0 and hasattr(self, "view"):
@@ -8332,6 +8520,9 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
                 k = Q.split_audio_at(self.aclips, sel_i, t)
             else:
                 k = Q.split_audio(self.aclips, t)
+            if k < 0 and self.clips:  # the picked clip is not under the playhead: cut the main track there
+                k = Q.split(self.clips, t)
+                kind = "v"
         elif not self.clips and self.aclips:
             k = Q.split_audio(self.aclips, t)
             kind = "a"
@@ -11359,6 +11550,8 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
                 c = self.clips[ci]
                 local = t - Q.starts(self.clips)[ci]
                 self.view.zoom = Q.zoom_at(c, local)
+                from . import motion as _Mm
+                self.view.mtf = _Mm.main_state(c, local)
                 self.view.adj_clip = c
                 self.view.adj_src_t = Q.to_src(c, local)
                 self.view.flash = Q.trans_at(c, local)
@@ -11384,6 +11577,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
                     self._clip_frame_at(self.clips[ci + 1], self.clips[ci + 1]["in"], wait=False)
             else:
                 self.view.zoom = 1.0
+                self.view.mtf = None
                 self.view.adj_clip = None
                 self.view.adj_src_t = 0.0
                 self.view.flash = None
@@ -11548,7 +11742,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
             btn.setCheckable(True)
             btn.setStyleSheet(
                 "QPushButton{padding:2px 7px;border-radius:6px;background:#1e293b;color:#e2e8f0;font-size:11px;border:1px solid #334155;}"
-                "QPushButton:checked{background:#16d94a;color:#042611;font-weight:700;border-color:#16d94a;}"
+                "QPushButton:checked{background:#3BA166;color:#042611;font-weight:700;border-color:#3BA166;}"
             )
             btn.clicked.connect(lambda _chk=False, wi=idx, _b=btn: self._pick_cap_word(wi, _b))
             self.cap_words_lay.addWidget(btn)
@@ -11796,11 +11990,11 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
             adv = getattr(self, "_advice", None)
             if adv and adv["model"] == name and self.settings.get("pc_tips", True):
                 nl.setText(note + "   ⭐ " + tr("tip_best"))
-                nl.setStyleSheet("color:#5BFF3A")
+                nl.setStyleSheet("color:#5DC387")
             self.models_box.addWidget(nl, r, 2)
             if name in inst:
                 ok = QLabel("✔ " + tr("installed"))
-                ok.setStyleSheet("color:#2EF07A")
+                ok.setStyleSheet("color:#4BBC7A")
                 self.models_box.addWidget(ok, r, 3)
                 d = QPushButton(tr("delete"))
                 d.clicked.connect(lambda _=False, n=name: self._delete_model(n))
@@ -11843,7 +12037,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
             lines.append("<span style='color:#ffb347'>⚠ %s</span>" % (tr("tip_need_model").format(model=name)
                                                                       if kind == "model" else tr("tip_need_gpu")))
         if cur_ok and not adv["missing"]:
-            lines.append("<span style='color:#5BFF3A'>✔ %s</span>" % tr("tip_ok"))
+            lines.append("<span style='color:#5DC387'>✔ %s</span>" % tr("tip_ok"))
         html = "<br>".join(lines)
         self.tip_lbl.setText(html)
         self.tip_box.setVisible(on and not (cur_ok and not adv["missing"]))
@@ -11928,6 +12122,88 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         br.failed.connect(fail)
         self._dl_bridge = br
         run_bg(lambda: engine.download_model(name), br)
+
+    def _download_into_toast(self, t, done, failed, fn, folder, total, label):
+        """Run a model download in the background and show its progress on the notification card."""
+        if self.busy or self.voice_busy:
+            failed("Another task is running. Try again when it ends.")
+            return
+        timer = QTimer(self)
+
+        def poll():
+            got = engine.folder_size(folder)
+            t.update_toast(progress=min(0.99, got / max(1.0, total)),
+                           text="%s: %.0f / %.0f MB" % (label, got / 1e6, total / 1e6))
+        timer.timeout.connect(poll)
+        timer.start(700)
+        br = Bridge(self)
+
+        def fin(_):
+            timer.stop()
+            self.busy = False
+            done()
+
+        def fail(m):
+            timer.stop()
+            self.busy = False
+            failed(m)
+        br.done.connect(fin)
+        br.failed.connect(fail)
+        self.__dict__.setdefault("_toast_bridges", []).append(br)
+        self.busy = True
+        run_bg(fn, br)
+
+    def _need_speech_model(self, name="", then=None):
+        """Captions need a speech model and none is on this PC (or the chosen one was deleted): a card that says
+        so, with a Download button for the size that fits this PC; captions start when it is done."""
+        if not name:
+            name = "small" if (os.cpu_count() or 2) >= 4 else "base"
+        size = dict((m[0], m[1]) for m in engine.MODELS_INFO).get(name, "")
+
+        def start(t, done, failed):
+            def ok():
+                self.refresh_models()
+                self.model_in.setCurrentText(name)
+                done()
+
+            def bad(m):
+                engine.delete_model(name)
+                self.refresh_models()
+                failed(m)
+            self._download_into_toast(t, ok, bad, lambda: engine.download_model(name), engine.model_dir(name),
+                                      engine.MODEL_BYTES.get(name, 5e8), "Speech model " + name)
+        notify_missing(self, "Speech model missing",
+                       "Captions need a speech model. \"%s\" downloads once (%s), then captions work offline. "
+                       "Other sizes are in Models." % (name, size), start, size, then=then, key="need_speech")
+
+    def _need_voice_model(self, then=None):
+        def start(t, done, failed):
+            def ok():
+                self.refresh_voice()
+                done()
+
+            def bad(m):
+                self.refresh_voice()
+                failed(m)
+            self._download_into_toast(t, ok, bad, tts.download, tts.DIR, tts.BYTES, "Voice model")
+        notify_missing(self, "Voice model not installed",
+                       "Text to speech needs the Libra-TTS voice model (%.0f MB). It downloads once, then works "
+                       "offline." % (tts.BYTES / 1e6), start, "%.0f MB" % (tts.BYTES / 1e6), then=then,
+                       key="need_voice")
+
+    def _check_tools(self):
+        """FFmpeg does every import, preview and export: if antivirus or a cleanup removed it, say so at once."""
+        from .paths import tool
+        import shutil as _sh
+        miss = [n for n in ("ffmpeg", "ffprobe") if not (os.path.isfile(tool(n)) or _sh.which(tool(n)))]
+        if miss:
+            from PySide6.QtGui import QDesktopServices
+            notify(self, "FFmpeg is missing",
+                   "%s was not found, so videos cannot be opened or exported. An antivirus may have removed it. "
+                   "Reinstall MrCaptions to get it back (your projects stay)." % " and ".join(m + ".exe" for m in miss),
+                   "error", [("Get MrCaptions", lambda t: QDesktopServices.openUrl(
+                       QUrl("https://github.com/smartbwp/mrcaptions/releases/latest"))),
+                             ("Close", lambda t: t.close_toast())], key="need_ffmpeg")
 
     def download_gpu(self):
         if self.busy:
@@ -12036,9 +12312,9 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
             QMessageBox.information(self, tr("app"), tr("no_media"))
             return
         model = self.model_in.currentText()
-        if not model:
-            QMessageBox.information(self, tr("app"), tr("no_model"))
-            self._tab("models")
+        if not model or model not in engine.installed_models():  # none yet, or its folder was deleted
+            self.refresh_models()
+            self._need_speech_model(model if model in engine.MODEL_BYTES else "", then=self.generate)
             return
         self.settings["cap_out"] = self.out_in.currentData()
         self.settings.update(spoken=self.lang_in.currentData(), model=model, device=self.dev_in.currentData(),
@@ -12221,6 +12497,8 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
             words = [w for w in words if w["t"].strip()]
         new = C.build_chunks(words, max_words=self.words_in.value())
         new = self._tpl_extras(new)
+        notify(self, "Captions ready", "%d captions made. Check them in the Captions list." % len(new), "ok",
+               key="gen")
         if is_regen or self.del_cur.isChecked() or not self.caps:
             self.caps = new
         else:
@@ -12254,6 +12532,9 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         else:
             self.prog.set_state(BlueOceanFishProgress.STATE_FAILED, None, "Failed", msg[:100])
             self.log.setText("✖ " + msg[:300])
+            notify(self, "Captions failed", msg[:240], "error",
+                   [("Try again", lambda t: (t.close_toast(), self.generate())), ("Close", lambda t: t.close_toast())],
+                   key="gen")
 
     # ------------------------------------------------------------------ files
     def import_srt(self):
@@ -12283,6 +12564,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
                 "_pid": self.pid, "_name": self.pname, "_home": self.pages.currentIndex() == 0}
 
     def restore_state(self, st):
+        Q.fix_trans_fields(st)
         self._link_prev = None
         self._cap_gen_sources = set(st.get("cap_gen_sources") or [])
         tls = st.get("timelines") or []
@@ -12589,8 +12871,11 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
                 QMessageBox.warning(self, tr("app"), str(e))
                 return
             self._reset_edit()
-            missing = [c["src"] for c in (st.get("clips") or []) + (st.get("aclips") or [])
-                       if c.get("src") and not os.path.isfile(c["src"])]
+            missing = self._missing_srcs(st)
+            if missing:
+                QApplication.restoreOverrideCursor()
+                missing = self._relink_missing(pid, st, missing)
+                QApplication.setOverrideCursor(Qt.WaitCursor)
             self._loading = True
             try:
                 self.restore_state(st)
@@ -12606,8 +12891,71 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         finally:
             QApplication.restoreOverrideCursor()
         if missing:
-            QMessageBox.warning(self, tr("app"), tr("missing_files") + "\n\n" +
-                                "\n".join(os.path.basename(m) for m in missing[:8]))
+            notify(self, "%d file(s) not found" % len(missing),
+                   "Left out of the timeline: %s. The full project was kept as a copy in the project folder, "
+                   "so nothing is lost." % ", ".join(os.path.basename(m) for m in missing[:4]), "warn", timeout=12000)
+
+    @staticmethod
+    def _missing_srcs(st):
+        seen, out = set(), []
+        for c in (st.get("clips") or []) + (st.get("aclips") or []):
+            src = c.get("src")
+            if src and src not in seen and not Q.is_blank(c) and not os.path.isfile(src):
+                seen.add(src)
+                out.append(src)
+        return out
+
+    def _relink_missing(self, pid, st, missing):
+        """Files of the project were moved, renamed or are on a drive that is not plugged in: keep a copy of the
+        whole project first (the editor leaves missing clips out and the next autosave would drop them), then let
+        the user point to the folder where they are now. Returns what is still missing."""
+        try:
+            d = os.path.dirname(projects.thumb_path(pid))
+            keep = os.path.join(d, "project.before-missing-files.json")
+            if not os.path.isfile(keep):
+                with open(keep, "w", encoding="utf-8") as fh:
+                    json.dump(st, fh, ensure_ascii=False)
+        except Exception:
+            pass
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Warning)
+        box.setWindowTitle(tr("app"))
+        box.setText(tr("missing_files"))
+        box.setInformativeText("\n".join(os.path.basename(m) for m in missing[:8]) +
+                               ("\n..." if len(missing) > 8 else "") +
+                               "\n\nFind the folder where they are now (for example a USB drive)?")
+        find = box.addButton("Find folder...", QMessageBox.AcceptRole)
+        box.addButton("Open without them", QMessageBox.RejectRole)
+        box.exec()
+        if box.clickedButton() is not find:
+            return missing
+        folder = QFileDialog.getExistingDirectory(self, "Folder with the missing files",
+                                                  self.settings.get("last_dir", ""))
+        if not folder:
+            return missing
+        want = {os.path.basename(m).lower(): m for m in missing}
+        found, n = {}, 0
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            for root, dirs, files in os.walk(folder):
+                dirs[:] = [x for x in dirs if not x.startswith((".", "$"))]
+                for f in files:
+                    n += 1
+                    k = f.lower()
+                    if k in want and want[k] not in found:
+                        found[want[k]] = os.path.join(root, f)
+                if len(found) == len(want) or n > 200000:
+                    break
+        finally:
+            QApplication.restoreOverrideCursor()
+        for c in (st.get("clips") or []) + (st.get("aclips") or []):
+            if c.get("src") in found:
+                c["src"] = found[c["src"]]
+        if st.get("media") in found:
+            st["media"] = found[st["media"]]
+        if found:
+            notify(self, "Found %d of %d file(s)" % (len(found), len(missing)), folder, "ok")
+        return [m for m in missing if m not in found]
 
     def save_project(self):
         if not self.media_path:
@@ -12679,9 +13027,9 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
                 mb.setTextInteractionFlags(Qt.TextBrowserInteraction)
                 mb.setText(
                     "%s<br><br>Manual download:<br>"
-                    '<a style="color:#3FD425;" href="https://saeedai.com/free-auto-caption-generator/">'
+                    '<a style="color:#3EA76A;" href="https://saeedai.com/free-auto-caption-generator/">'
                     "https://saeedai.com/free-auto-caption-generator/</a><br><br>"
-                    'YouTube: <a style="color:#3FD425;" href="https://www.youtube.com/@SaeedBwp">'
+                    'YouTube: <a style="color:#3EA76A;" href="https://www.youtube.com/@SaeedBwp">'
                     "youtube.com/@SaeedBwp</a><br><br>"
                     "<span style='color:#9a9a9a;font-size:11px;'>%s</span>"
                     % (html.escape(tr("upd_offline")), html.escape(msg[:200]))
@@ -12709,6 +13057,9 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
+        if getattr(self, "_ntoasts", None):
+            from .notify import _restack
+            _restack(self)
         t = getattr(self, "_upd_toast", None)
         if t is not None and t.isVisible():
             t._place()
@@ -13037,8 +13388,8 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
             return
         lvl = s.get("protection_level", "NORMAL")
         avail = s.get("ram_avail_gb", 0.0)
-        fg = {"NORMAL": "#16D94A", "RECOVERY": "#22D3EE", "WARNING": "#FBBF24",
-              "HIGH_PRESSURE": "#FB923C", "CRITICAL": "#F87171"}.get(lvl, "#16D94A")
+        fg = {"NORMAL": "#3BA166", "RECOVERY": "#22D3EE", "WARNING": "#FBBF24",
+              "HIGH_PRESSURE": "#FB923C", "CRITICAL": "#F87171"}.get(lvl, "#3BA166")
         self.guardian_btn.setText(f"🛡 {lvl[:4]} · {avail:.1f}GB")
         self.guardian_btn.setStyleSheet(
             f"QPushButton{{background:#151F1C;color:{fg};border:1px solid {fg};border-radius:5px;padding:3px 9px;font-size:11px;font-weight:600;}}"
@@ -13191,7 +13542,7 @@ class GreenExportBar(QWidget):
             fw = max(r.height() * 0.7, r.width() * frac)
             fr = QRectF(r.left() + 1, r.top() + 1, min(r.width() - 2, fw), r.height() - 2)
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor("#16D94A"))
+            p.setBrush(QColor("#3BA166"))
             p.drawRoundedRect(fr, rad - 1, rad - 1)
         pct = int(round(frac * 100))
         f = QFont(self.font())
@@ -13262,7 +13613,7 @@ class ExportDialog(QDialog):
             }
             #expAiCard {
                 background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #192B25,stop:0.35 #15211E,stop:1 #121A18);
-                border: 1px solid #247D45; border-top: 1px solid #38B866; border-radius: 9px;
+                border: 1px solid #2B764A; border-top: 1px solid #3CA166; border-radius: 9px;
             }
             #expBottom {
                 background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #1A212B,stop:1 #11161D);
@@ -13282,21 +13633,21 @@ class ExportDialog(QDialog):
             ExportDialog QComboBox QAbstractItemView {
                 background: #1B232E; color: #F1F3F5; border: 1px solid #344152;
                 border-radius: 7px; padding: 4px; outline: 0;
-                selection-background-color: #123D27; selection-color: #20D95B;
+                selection-background-color: #123D27; selection-color: #3EA76A;
             }
             ExportDialog QComboBox QAbstractItemView::item {
                 min-height: 26px; padding: 3px 10px;
             }
-            ExportDialog QComboBox:focus, ExportDialog QLineEdit:focus { border-color: #20D95B; }
+            ExportDialog QComboBox:focus, ExportDialog QLineEdit:focus { border-color: #3EA76A; }
             ExportDialog QComboBox:disabled { color: #687788; background: #131820; }
             QPushButton#expGreenBtn {
-                background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #34EE6F,stop:0.55 #1ED157,stop:1 #12AC43);
-                color: #042611; border: 1px solid #149A3E; border-top: 1px solid #7AF8A3; border-bottom: 1px solid #0C6B2A;
+                background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #4DBD7C,stop:0.55 #3BA166,stop:1 #338B58);
+                color: #042611; border: 1px solid #2F7F50; border-top: 1px solid #83D1A4; border-bottom: 1px solid #0C6B2A;
                 border-radius: 7px; font-weight: 700; font-size: 12px; padding: 0 16px; min-height: 32px;
             }
             QPushButton#expGreenBtn:hover {
-                background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #4CF582,stop:0.55 #28DF63,stop:1 #18BD4D);
-                border-top: 1px solid #A4FBC0;
+                background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #62C58B,stop:0.55 #41B170,stop:1 #3A9B62);
+                border-top: 1px solid #BAE5CC;
             }
             QPushButton#expGreenBtn:disabled { background: #1B2C22; color: #6B7C73; border-color: #253A2E; }
             QPushButton#expDarkBtn {
@@ -13319,7 +13670,7 @@ class ExportDialog(QDialog):
                 border: 1.5px solid #3C4B5E; background: #0E1319;
             }
             QCheckBox#expCheck::indicator:checked {
-                background: #20D95B; border-color: #20D95B;
+                background: #3EA76A; border-color: #3EA76A;
             }
             QCheckBox#expCheck:disabled { color: #687788; }
         """)
@@ -13377,7 +13728,7 @@ class ExportDialog(QDialog):
         # Top badge bar inside preview card
         p_top = QHBoxLayout()
         p_badge = QLabel("Preview")
-        p_badge.setStyleSheet("background:#16D94A;color:#06130A;font-size:10px;font-weight:700;border-radius:4px;padding:2px 8px;")
+        p_badge.setStyleSheet("background:#3BA166;color:#06130A;font-size:10px;font-weight:700;border-radius:4px;padding:2px 8px;")
         self.prev_dim_badge = QLabel("")
         self.prev_dim_badge.setStyleSheet("background:#101416;color:#F5F7F6;border:1px solid #285D49;font-size:10px;font-weight:600;border-radius:4px;padding:2px 8px;")
         p_top.addWidget(p_badge)
@@ -13455,7 +13806,7 @@ class ExportDialog(QDialog):
         rl.setContentsMargins(0, 0, 0, 0)
         rl.setSpacing(8)
 
-        def _card(title_txt, obj_name="expCard", right_widget=None, icon_name=None, icon_col="#20D95B"):
+        def _card(title_txt, obj_name="expCard", right_widget=None, icon_name=None, icon_col="#3EA76A"):
             c = QFrame()
             c.setObjectName(obj_name)
             cl = QVBoxLayout(c)
@@ -13522,11 +13873,11 @@ class ExportDialog(QDialog):
         ai_row = QHBoxLayout()
         ai_row.setSpacing(10)
         ai_ic = QLabel()
-        ai_ic.setPixmap(ui_pixmap("gpu", "#20D95B", 18))
+        ai_ic.setPixmap(ui_pixmap("gpu", "#3EA76A", 18))
         ai_ic.setFixedSize(20, 20)
         ai_row.addWidget(ai_ic, 0, Qt.AlignVCenter)
         ai_title = QLabel("AI Engine /\nHardware")
-        ai_title.setStyleSheet("font-size:11.5px;font-weight:700;color:#20D95B;")
+        ai_title.setStyleSheet("font-size:11.5px;font-weight:700;color:#3EA76A;")
         ai_row.addWidget(ai_title)
 
         def _metric_col(hdr_txt):
@@ -14128,6 +14479,9 @@ class ExportDialog(QDialog):
                 if hasattr(self.win, "_update_bg_export_ui"):
                     self.win._update_bg_export_ui(100, f" ({fn})" if fn else "", done=True)
                     self.win._active_export_dlg = self
+                notify(self.win, "Export finished", fn, "ok",
+                       [("Show", lambda t: (t.close_toast(), self.win._restore_bg_export()))], timeout=12000,
+                       key="export", tray=False)
         mp4 = next((p for p in reversed(files) if isinstance(p, str) and p.lower().endswith(".mp4") and os.path.isfile(p)), None)
         if mp4:
             self._exp_mp.setSource(QUrl.fromLocalFile(mp4))
@@ -14150,6 +14504,9 @@ class ExportDialog(QDialog):
             self.win._bg_exports.remove(self)
             if not self.isVisible() and hasattr(self.win, "_update_bg_export_ui"):
                 self.win._update_bg_export_ui(0, f" ({m[:60]})" if m else "", failed=True)
+                if "Cancel" not in (m or ""):
+                    notify(self.win, "Export failed", (m or "")[-240:], "error",
+                           [("Show", lambda t: (t.close_toast(), self.win._restore_bg_export()))], key="export")
         self.eta_lbl.setText("")
         if "Cancel" in (m or ""):
             self.prog.stop_anim("cancelled")
@@ -14159,7 +14516,7 @@ class ExportDialog(QDialog):
             self.msg.setText("✖ " + (m or "Export failed")[-400:])
             try:
                 from . import telemetry as _tel
-                _tel.capture_error("export", m)
+                _tel.capture_error("export", m, exc=getattr(getattr(self, "_br", None), "exc", None))
             except Exception:
                 pass
 

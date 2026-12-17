@@ -1,0 +1,85 @@
+# Builds the Windows installer (MrCaptions-Setup-<version>.exe) on GitHub's own Windows PC.
+# The result is a download on the run's page (Artifacts). It publishes nothing by itself.
+name: Build Windows installer
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [fix/performance-and-bugs]
+    paths-ignore: ["**.md", "tests/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Python packages
+        shell: pwsh
+        run: |
+          python -m venv .venv
+          .venv\Scripts\python.exe -m pip install --upgrade pip
+          # onnxruntime: background removal and the offline voice need it
+          .venv\Scripts\python.exe -m pip install -r requirements.txt pyinstaller onnxruntime
+
+      - name: Version
+        id: ver
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path acs\__init__.py -Pattern '__version__ = "([^"]+)"').Matches[0].Groups[1].Value
+          "version=$v" >> $env:GITHUB_OUTPUT
+          Write-Host "Building MrCaptions $v"
+
+      - name: Speech model that ships with the installer (tiny; the others download from the app)
+        shell: pwsh
+        run: |
+          .venv\Scripts\python.exe -c "from acs import engine; engine.download_model('tiny')"
+
+      - name: FFmpeg (GPL build; gyan.dev, or BtbN on GitHub if that site is busy)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force bin, temp | Out-Null
+          $urls = @("https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip",
+                    "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip",
+                    "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip")
+          $ok = $false
+          foreach ($u in $urls) {
+            try { Invoke-WebRequest $u -OutFile temp\ffmpeg.zip; $ok = $true; Write-Host "FFmpeg from $u"; break }
+            catch { Write-Host "Could not download $u : $_"; Start-Sleep 15 }
+          }
+          if (-not $ok) { throw "FFmpeg download failed" }
+          Expand-Archive temp\ffmpeg.zip temp\ffmpeg_x -Force
+          Get-ChildItem temp\ffmpeg_x -Recurse -Include ffmpeg.exe, ffprobe.exe | Copy-Item -Destination bin -Force
+          Remove-Item temp\ffmpeg.zip, temp\ffmpeg_x -Recurse -Force
+          bin\ffmpeg.exe -hide_banner -version | Select-Object -First 1
+
+      - name: Build the app (PyInstaller + FFmpeg)
+        shell: pwsh
+        run: |
+          powershell -ExecutionPolicy Bypass -File build.ps1
+          if ($LASTEXITCODE) { throw "build failed" }
+          Copy-Item models\tiny dist\MrCaptions\models\tiny -Recurse -Force
+
+      - name: Installer (Inno Setup)
+        shell: pwsh
+        run: |
+          choco install innosetup --no-progress -y
+          "installed by MrCaptions-Setup" | Set-Content installed.txt -Encoding utf8
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q "/DAppVer=${{ steps.ver.outputs.version }}" installer.iss
+          if ($LASTEXITCODE) { throw "installer failed" }
+          Get-ChildItem release | Format-Table Name, @{n="MB";e={[math]::Round($_.Length/1MB)}}
+          Get-ChildItem dist\MrCaptions -Recurse | Measure-Object Length -Sum | ForEach-Object { "App folder: {0:N0} MB" -f ($_.Sum/1MB) }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MrCaptions-Setup-${{ steps.ver.outputs.version }}
+          path: release/MrCaptions-Setup-*.exe
+          retention-days: 30

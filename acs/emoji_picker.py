@@ -56,7 +56,7 @@ class EmojiPickerDialog(QDialog):
         self.cat_list.setStyleSheet(
             "QListWidget{background:#121519;border:1px solid #232926;border-radius:8px;padding:4px;}"
             "QListWidget::item{color:#cbd5e1;padding:6px 8px;border-radius:6px;font-size:12px;}"
-            "QListWidget::item:selected{background:#16D94A;color:#052e16;font-weight:700;}"
+            "QListWidget::item:selected{background:#3BA166;color:#052e16;font-weight:700;}"
         )
         cats = [("all", "🌐 All Emojis"), ("recent", "◔ Recent"), ("favorites", "★ Favorites")] + list(ED.EMOJI_CATEGORIES)
         for ck, cnm in cats:
@@ -78,7 +78,7 @@ class EmojiPickerDialog(QDialog):
             "QListWidget{background:#15191d;border:1px solid #232926;border-radius:8px;padding:6px;}"
             "QListWidget::item{border-radius:6px;}"
             "QListWidget::item:hover{background:#1f2822;}"
-            "QListWidget::item:selected{background:#102b18;border:1px solid #16D94A;}"
+            "QListWidget::item:selected{background:#102b18;border:1px solid #3BA166;}"
         )
         self.grid.itemClicked.connect(self._pick_item)
         self.grid.itemDoubleClicked.connect(self._accept_item)

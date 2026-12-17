@@ -145,21 +145,31 @@ class BackgroundTaskScheduler:
                     if not self._pq:
                         self._cv.wait(timeout=0.5)
                         continue
-                    prio, _seq, cand = self._pq[0]
-                    if cand.cancel.is_set():
-                        heapq.heappop(self._pq)
-                        if cand.dedupe_key:
-                            self._dedupe_active.discard(cand.dedupe_key)
+                    # Drop cancelled jobs, then start the most urgent job that fits the budget. A long job that
+                    # waits (e.g. a proxy) no longer blocks quick ones behind it (filmstrip frames, waveforms).
+                    while self._pq and self._pq[0][2].cancel.is_set():
+                        _p, _s, dead = heapq.heappop(self._pq)
+                        if dead.dedupe_key:
+                            self._dedupe_active.discard(dead.dedupe_key)
+                    if not self._pq:
                         continue
-                    if prio >= self._paused_above_priority:
-                        self._cv.wait(timeout=0.4)
-                        continue
-                    allow_crit = prio <= P_EXPORT
-                    ok, _why = self.budget.request_budget(cand.subsystem, worker_slots=1, est_mb=cand.est_mb, allow_under_critical=allow_crit)
-                    if not ok:
+                    picked = None
+                    for entry in sorted(self._pq)[:24]:
+                        prio, _seq, cand = entry
+                        if cand.cancel.is_set() or prio >= self._paused_above_priority:
+                            continue
+                        allow_crit = prio <= P_EXPORT
+                        ok, _why = self.budget.request_budget(cand.subsystem, worker_slots=1, est_mb=cand.est_mb,
+                                                              allow_under_critical=allow_crit)
+                        if ok:
+                            picked = entry
+                            break
+                    if picked is None:
                         self._cv.wait(timeout=0.35)
                         continue
-                    heapq.heappop(self._pq)
+                    self._pq.remove(picked)
+                    heapq.heapify(self._pq)
+                    cand = picked[2]
                     cand.state = "running"
                     self._running[cand.task_id] = cand
                     task = cand

@@ -1,6 +1,7 @@
 """Turn captions + a template into an .ass subtitle file (burned in by FFmpeg/libass).
 libass shapes Urdu (Nastaliq) and Hindi (Devanagari) with HarfBuzz + FriBidi."""
 from .captions import script_of, text_of
+from .templates import DEFAULT as _TPL_DEFAULT
 
 SCALE_ANIMS = ("pop", "bounce", "zoom")
 
@@ -43,8 +44,18 @@ def resolve(tpl, opts):
         "emoji_anim_delay", "emoji_anim_intensity", "emoji_anim_ease", "emoji_anim_loop",
         "emoji_x", "emoji_y",
     ):
-        if opts.get(k) is not None:
-            st[k] = opts[k]
+        v = opts.get(k)
+        if v is None:
+            continue
+        # A setting saved in the wrong shape (e.g. a dict where the style expects a name) used to crash
+        # export with "unhashable type"; keep the template's own value instead.
+        if isinstance(v, (dict, list, set)) and not isinstance(st.get(k), (dict, list, tuple)):
+            continue
+        st[k] = v
+    for k in ("anim", "hi_anim", "font", "pos", "halign", "emoji_anim", "emoji_exit", "emoji_loop", "emoji_pos"):
+        if isinstance(st.get(k), (dict, list, set)):
+            d = _TPL_DEFAULT.get(k)
+            st[k] = d if isinstance(d, str) else {"pos": "bottom", "halign": "center", "font": "Noto Sans"}.get(k, "none")
     st["size"] = st["size"] * float(opts.get("scale", 1.0))
     st["y_off"] = float(opts["y_off"]) if opts.get("y_off") is not None else float(st.get("y_off", 0.0))
     st["font_ar"] = st.get("font_ar") or opts.get("font_ar") or "Jameel Noori Nastaleeq"

@@ -36,8 +36,8 @@ def get_system_profile(output_path=None, run_benchmark=False, force_rescan=False
     global _MEM_PROFILE
     with _LOCK:
         if _MEM_PROFILE is not None and not force_rescan and not (run_benchmark and not _MEM_PROFILE.get("benchmarks")):
-            if output_path:
-                _MEM_PROFILE["hardware"]["storage"] = HD.storage_info(output_path)
+            if output_path:  # quick: no PowerShell disk query while the Export window is open
+                _MEM_PROFILE["hardware"]["storage"] = HD.storage_info(output_path, quick=True)
             return _MEM_PROFILE
 
         cached_disk = HC.load_cache()
@@ -271,9 +271,11 @@ def _codec_flags(backend, codec, fast, quality, big, compress_lvl):
         if codec == "hevc_amf":
             v += ["-tag:v", "hvc1"]
         return v + ["-pix_fmt", "yuv420p"]
-    # Optimized CPU x264 fallback: veryfast + all CPU threads (2.5-3.5x faster than medium)
-    preset = "ultrafast" if fast else "veryfast"
-    crf = ("19" if fast else "18") if hi else "23"
+    # Optimized CPU x264 fallback: veryfast + all CPU threads (2.5-3.5x faster than medium). Fast = superfast,
+    # not ultrafast: ultrafast turns off CABAC and the deblocker, so a long video comes out 2-3x bigger (a 3-hour
+    # 720p export was heading for tens of GB) for little speed gained.
+    preset = "superfast" if fast else "veryfast"
+    crf = ("20" if fast else "18") if hi else "23"
     return ["-c:v", "libx264", "-profile:v", "high", "-preset", preset, "-crf", crf, "-threads", "0", "-pix_fmt", "yuv420p"]
 
 
@@ -461,6 +463,15 @@ def _adaptive_export_edit_impl(clips, aclips, caps, st, out, W, H, fps=30.0, bg=
         tl_ctx, encoder=enc_req, quality=quality, fast=fast, compress=bool(comp_lvl),
         caps=caps, st=st, codec_pref=codec,
     )
+    from . import perf_profiles as _PP
+    _cpu_n = int(((prof.get("hardware") or {}).get("cpu") or {}).get("threads") or (os.cpu_count() or 4))
+    _lim = _PP.export_thread_limit(_cpu_n)
+    if _lim:  # the user's CPU limit for exports (Performance settings)
+        plan["ff_threads"] = _lim
+        plan["cap_workers"] = max(1, min(plan["cap_workers"], _lim))
+        plan["reason"] += " · CPU limited to %s%% (%d threads)" % (_PP.USER_LIMITS["export_cpu"], _lim)
+    if _PP.USER_LIMITS.get("ffmpeg_mem_mb"):
+        plan["reason"] += " · FFmpeg memory limit %d MB" % _PP.USER_LIMITS["ffmpeg_mem_mb"]
     log.info("Export Plan: method=%s caption=%s threads=%d low_end=%s reason=%s",
              plan["method_label"], plan["caption_mode"], plan["ff_threads"], plan["low_end_mode"], plan["reason"])
     prog(0.02, f"{plan['method_label']} · {plan['reason']}")
@@ -578,6 +589,8 @@ def _adaptive_export_edit_impl(clips, aclips, caps, st, out, W, H, fps=30.0, bg=
         lbl = f"{'NVIDIA NVENC' if backend == 'nvenc' else ('Intel QSV' if backend == 'qsv' else ('AMD AMF' if backend == 'amf' else 'CPU'))} ({codec})"
         mon.set_method(lbl)
         venc = _codec_flags(backend, codec, fast, quality, big, comp_lvl)
+        if _lim:
+            venc = [str(_lim) if (i > 0 and venc[i - 1] == "-threads") else a for i, a in enumerate(venc)]
         cmd = [tool("ffmpeg"), "-nostdin", "-y", "-v", "error", "-progress", "pipe:1",
                "-threads", str(plan["ff_threads"]), "-filter_complex_threads", str(plan["ff_threads"])] + list(base_args)
         if cap_mode == "pam_crop" and cap_lst:

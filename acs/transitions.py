@@ -59,8 +59,26 @@ CINEMATIC_TRANSITIONS = {
 }
 
 
+def norm(tid):
+    """A transition id as a plain string. Some templates and older project files stored the transition as a dict
+    ({"kind": "dissolve", "dur": 0.4} or a cinematic entry with "xfade"); using that dict as a lookup key raised
+    "unhashable type: 'dict'" on every player tick."""
+    for _ in range(3):
+        if isinstance(tid, dict):
+            tid = tid.get("kind") or tid.get("xfade") or tid.get("id") or ""
+        else:
+            break
+    return tid if isinstance(tid, str) else ""
+
+
+def norm_dur(tid):
+    """The length a dict-shaped transition carried with it ("dur"), else None."""
+    return tid.get("dur") if isinstance(tid, dict) else None
+
+
 def resolve_cinematic(tid: str, direction: str = "") -> str:
     """Resolve any cinematic transition alias or native xfade ID into a valid native transition ID."""
+    tid = norm(tid)
     key = str(tid or "xfade").strip().lower().replace(" ", "_").replace("-", "_")
     if key in CINEMATIC_TRANSITIONS:
         base = CINEMATIC_TRANSITIONS[key]["xfade"]
@@ -71,14 +89,17 @@ def resolve_cinematic(tid: str, direction: str = "") -> str:
 
 
 def is_xfade(tid):
+    tid = norm(tid)
     return tid in BY_ID and tid not in DIP
 
 
 def xfade_name(tid):
+    tid = norm(tid)
     return "fade" if tid == "xfade" else tid
 
 
 def name(tid):
+    tid = norm(tid)
     return BY_ID[tid][1] if tid in BY_ID else tid
 
 
@@ -120,6 +141,7 @@ _REV_PAIRS = {
 
 def resolve_dir(tid, direction=""):
     """Map tid to user-chosen direction ('left'/'right' or 'up'/'down') when supported."""
+    tid = norm(tid)
     if not direction or tid not in _DIR_PAIRS:
         return tid
     _cur, _opp, first_id, second_id = _DIR_PAIRS[tid]
@@ -132,6 +154,7 @@ def resolve_dir(tid, direction=""):
 
 def reverse_id(tid):
     """Return paired opposite transition id for FFmpeg xfade export when reversed."""
+    tid = norm(tid)
     if tid in _DIR_PAIRS:
         _cur, _opp, first_id, second_id = _DIR_PAIRS[tid]
         return second_id if tid == first_id else first_id
@@ -140,6 +163,7 @@ def reverse_id(tid):
 
 def describe(tid):
     """Return UI capabilities and short description for a transition id."""
+    tid = norm(tid)
     nm = name(tid)
     cat = BY_ID[tid][2] if tid in BY_ID else "Basic"
     dirs = ()
@@ -247,6 +271,7 @@ def _noise(w, h):
 
 def paint(p, r, a, b, tid, prog, cfg=None):
     """Draw the transition `tid` at progress 0..1 (0 = only outgoing a, 1 = only incoming b) into rect r."""
+    tid = norm(tid)
     x0, y0, w, h = r.x(), r.y(), r.width(), r.height()
     t = max(0.0, min(1.0, prog))
     cfg = cfg or {}

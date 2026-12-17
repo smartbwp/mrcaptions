@@ -622,6 +622,30 @@ def effective_xfade(c):
     return TR.xfade_name(tid)
 
 
+def fix_trans_fields(st):
+    """Older projects and some documentary templates saved a clip's transition as a dict ({"kind": ..., "dur": ...}).
+    Turn every such value into the plain id plus trans_d, in the main fields and in every saved timeline."""
+    from . import transitions as TR
+    if not isinstance(st, dict):
+        return st
+    groups = [st.get("clips"), st.get("aclips")]
+    for t in st.get("timelines") or []:
+        data = t.get("data") if isinstance(t, dict) else None
+        if isinstance(data, dict):
+            groups += [data.get("clips"), data.get("aclips")]
+    for g in groups:
+        for c in g or []:
+            if isinstance(c, dict) and isinstance(c.get("trans"), dict):
+                d = TR.norm_dur(c["trans"])
+                c["trans"] = TR.norm(c["trans"]) or None
+                if d and not c.get("trans_d"):
+                    try:
+                        c["trans_d"] = float(d)
+                    except (TypeError, ValueError):
+                        pass
+    return st
+
+
 def trans_len(c, prev=None):
     """Seconds of clip c's start transition (clip["trans_d"], else 0.35 s for the dips / 0.5 s for the others),
     never longer than 90 % of the clip (and at most TRANS_MAX seconds)."""
@@ -834,6 +858,8 @@ def build_graph(clips, aclips, W, H, fps, bg="#000000", first_input=0, fast=Fals
                 post.append("zoompan=z='%s':d=1:s=%dx%d:fps=%.3f:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
                             % (z, W, H, fps))
             from . import motion as M, fx as FX
+            if M.main_moving(c):  # camera moves / angles / Ken Burns keyframes on the main track
+                post.extend(M.main_filters(c, d, W, H, fps))
             af = M.adj_filter(c)
             if af:
                 post.append(af)

@@ -113,6 +113,14 @@ powershell -ExecutionPolicy Bypass -File make_patch.ps1 1.3.6
 
 When online, MrCaptions checks [github.com/smartbwp/mrcaptions](https://github.com/smartbwp/mrcaptions) on startup. Existing users only download the lightweight patch zip (`MrCaptions-Patch-x.y.z.zip`) — keeping all models, GPU packs, settings, and projects intact.
 
+## Privacy & Anonymous Usage Stats
+
+MrCaptions works fully offline. When online it sends anonymous usage stats to help fix crashes: a random install ID,
+app version, Windows version, CPU/RAM/GPU, the website the app was downloaded from (only the site name, such as
+github.com), country and city (looked up by PostHog from the connection, no exact location), which features are used,
+and error reports. It never sends your videos, captions, script text, files or name. Turn it off any time in
+**About > Send anonymous usage stats**.
+
 ## Contributing & Source-Available License
 
 MrCaptions source code is publicly available on GitHub (`https://github.com/smartbwp/mrcaptions`) so developers and creators can contribute **new features, bug fixes, theme upgrades, and issue fixes** via Pull Requests. See [CONTRIBUTING.md](CONTRIBUTING.md) to get started.

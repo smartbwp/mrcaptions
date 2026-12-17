@@ -97,7 +97,9 @@ def cuda_available():
 
 
 def cpu_threads():
-    return max(1, (os.cpu_count() or 2))
+    """Threads for Whisper on the CPU: leave one core free so the window, preview and audio stay responsive."""
+    n = os.cpu_count() or 2
+    return max(1, n - 1) if n >= 4 else max(1, n)
 
 
 class Cancelled(Exception):

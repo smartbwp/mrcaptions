@@ -1,6 +1,7 @@
 """Details → Clip: Transform (with keyframes), Animation and Color - a mixin of MainWindow.
 
 Transform / Animation work on clips of the video tracks (layers); Color works on every video clip."""
+import os
 import time
 
 from PySide6.QtCore import Qt, QTimer

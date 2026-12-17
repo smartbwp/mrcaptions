@@ -20,6 +20,7 @@ class PlaybackOptimizer:
         self.current_fps = 0.0
         self.quality_scale = 1.0  # 1.0 | 0.75 | 0.5 | 0.375
         self.prefetch_count = 3
+        self.lightweight = False  # low-end profile: lighter preview while playing
         self._last_drop_adapt = 0.0
         self._last_good_sec = 0.0
 

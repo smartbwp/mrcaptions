@@ -1,13 +1,42 @@
 """Asynchronous Media Proxy Engine keeping original media intact & restricted to final export."""
 import hashlib
 import os
+import subprocess
 import threading
+import time
 
 from . import media as M
 from .paths import TEMP, tool
 from .task_scheduler import P_PROXY, SCHEDULER
 
 PROXY_DIR = os.path.join(TEMP, "proxies")
+
+
+def _bg_threads():
+    """A proxy is background work: on a 4-thread PC give it 1 thread, never more than 4."""
+    return max(1, min(4, (os.cpu_count() or 2) // 4))
+
+
+def _run_background(cmd, cancel=None):
+    """Run FFmpeg at idle priority so preview playback and the UI always win the CPU. Stops it at once when
+    `cancel` is set (memory pressure, project closed) instead of letting a long proxy run to the end."""
+    if os.name == "nt":
+        p = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                             creationflags=M.NOWIN | 0x00000040)  # IDLE_PRIORITY_CLASS
+    else:
+        p = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, preexec_fn=lambda: os.nice(15))
+    err = []
+    t = threading.Thread(target=lambda: err.append(p.stderr.read()), daemon=True)
+    t.start()
+    while p.poll() is None:
+        if cancel is not None and cancel.wait(0.5):
+            p.kill()
+            break
+        if cancel is None:
+            time.sleep(0.5)
+    p.wait()
+    t.join(2)
+    return subprocess.CompletedProcess(cmd, p.returncode, b"", err[0] if err else b"")
 
 
 class MediaProxyEngine:
@@ -52,6 +81,16 @@ class MediaProxyEngine:
             with self._lock:
                 self._map[key] = ppath
             return ppath
+        # After a profile change, keep editing on an existing proxy of another size until the new one is ready
+        for h in (360, 480, 720, 1080):
+            if h == self.target_height:
+                continue
+            try:
+                _k, alt = self._cache_key(src_path, h)
+            except OSError:
+                break
+            if os.path.isfile(alt) and os.path.getsize(alt) > 2048:
+                return alt
         return src_path
 
     def request_proxy(self, src_path: str, info: dict = None, target_height: int = None, on_ready=None) -> str:
@@ -83,15 +122,16 @@ class MediaProxyEngine:
             tmp_p = out_p[:-4] + ".part.mp4"
             # Preserve exact source timestamps / audio layout while fast-decoding intra-friendly proxy
             cmd = [
-                tool("ffmpeg"), "-nostdin", "-y", "-v", "error",
+                tool("ffmpeg"), "-nostdin", "-y", "-v", "error", "-threads", str(_bg_threads()),
                 "-i", src_path,
                 "-vf", f"scale=-2:{th}",
                 "-c:v", "libx264", "-preset", "ultrafast", "-crf", "26", "-g", "15", "-pix_fmt", "yuv420p",
+                "-threads", str(_bg_threads()),
                 "-c:a", "aac", "-b:a", "96k",
                 "-movflags", "+faststart", "-f", "mp4",
                 tmp_p,
             ]
-            r = M.run(cmd)
+            r = _run_background(cmd, cancel)
             if cancel.is_set():
                 try:
                     os.remove(tmp_p)

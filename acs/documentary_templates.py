@@ -319,6 +319,7 @@ def apply_documentary_template(
             if not Q.is_blank(c):
                 c["trans"] = tr_pool[tr_idx % len(tr_pool)]
                 c["trans_d"] = round(min(tdur, max(0.15, Q.dur(c) * 0.4)), 2)
+                c["doc_tr"] = tpl_id
                 tr_idx += 1
                 summary["transitions"] += 1
         # B-roll adjacent cuts on same video track
@@ -334,6 +335,7 @@ def apply_documentary_template(
                 if gap <= 0.25:
                     cur["trans"] = tr_pool[tr_idx % len(tr_pool)]
                     cur["trans_d"] = round(min(tdur, max(0.15, Q.dur(cur) * 0.4)), 2)
+                    cur["doc_tr"] = tpl_id
                     tr_idx += 1
                     summary["transitions"] += 1
 
@@ -353,43 +355,7 @@ def apply_documentary_template(
         mstyle = tpl.get("motion_style") or "archival_push"
         cam_mult = max(0.75, min(1.35, float((ai_plan or {}).get("camera_intensity") or 1.0)))
         for ci, c in enumerate(vis_clips):
-            c["ken_burns"] = True
-            z_in = (ci % 2 == 0)
-            c["zoom"] = "in" if z_in else "out"
-            cdur = max(0.5, float(Q.dur(c) or 3.0))
-            kf = dict(c.get("kf") or {})
-            kf.pop("r", None)
-            kf.pop("y", None)
-            sgn = 1.0 if z_in else -1.0
-            if mstyle == "paper_cutout":
-                kf["s"] = [[0.0, 0.84], [cdur, 0.91]]
-                kf["r"] = [[0.0, round(-3.4 * sgn, 2)], [cdur, round(1.8 * sgn, 2)]]
-                kf["x"] = [[0.0, round(-0.03 * sgn, 4)], [cdur, round(0.03 * sgn, 4)]]
-            elif mstyle == "noir_parallax":
-                kf["s"] = [[0.0, 1.14], [cdur, 1.14]]
-                kf["x"] = [[0.0, round(-0.055 * sgn * cam_mult, 4)], [cdur, round(0.055 * sgn * cam_mult, 4)]]
-            elif mstyle == "thriller_punch":
-                kf["s"] = [[0.0, 1.22], [min(0.45, cdur * 0.35), 1.08], [cdur, 1.02]]
-                kf["r"] = [[0.0, round(1.8 * sgn, 2)], [cdur, 0.0]]
-                kf["x"] = [[0.0, 0.0], [cdur, round(0.02 * sgn, 4)]]
-            elif mstyle == "viral_pop":
-                kf["s"] = [[0.0, 0.94], [min(0.30, cdur * 0.25), 1.08], [cdur, 1.14]]
-                kf["x"] = [[0.0, 0.0], [cdur, round(-0.018 * sgn, 4)]]
-            elif mstyle == "handheld_dossier":
-                kf["s"] = [[0.0, 1.06], [cdur * 0.5, 1.13], [cdur, 1.08]]
-                kf["x"] = [[0.0, round(-0.025 * sgn, 4)], [cdur * 0.5, round(0.025 * sgn, 4)], [cdur, round(-0.01 * sgn, 4)]]
-                kf["r"] = [[0.0, round(-1.2 * sgn, 2)], [cdur, round(1.2 * sgn, 2)]]
-            elif mstyle == "ocean_drift":
-                kf["s"] = [[0.0, 1.02], [cdur, round(1.12 * cam_mult, 3)]]
-                kf["y"] = [[0.0, -0.02], [cdur, 0.02]]
-                kf["x"] = [[0.0, round(-0.02 * sgn, 4)], [cdur, round(0.02 * sgn, 4)]]
-            elif mstyle == "news_snap":
-                kf["s"] = [[0.0, 1.08 if z_in else 1.02], [cdur, 1.02 if z_in else 1.10]]
-                kf["x"] = [[0.0, 0.0], [cdur, 0.0]]
-            else:  # archival_push
-                kf["s"] = [[0.0, 1.02 if z_in else 1.16], [cdur, 1.16 if z_in else 1.02]]
-                kf["x"] = [[0.0, round(-0.022 * sgn, 4)], [cdur, round(0.022 * sgn, 4)]]
-            c["kf"] = kf
+            _ken_burns(c, ci, mstyle, cam_mult, tpl_id)
             summary["ken_burns"] += 1
 
     # 5. Opening documentary title card + AI-generated chapter cards (replaces previous doc_tpl titles cleanly)
@@ -458,6 +424,50 @@ def apply_documentary_template(
     return summary
 
 
+def _ken_burns(c, ci, mstyle, cam_mult=1.0, tpl_id=""):
+    """The template's signature camera motion on one clip (position / scale / rotation keyframes).
+    The player and the export both draw these keyframes, so no extra centre zoom is added on top."""
+    from . import sequence as Q
+    z_in = (ci % 2 == 0)
+    c.pop("zoom", None)
+    cdur = max(0.5, float(Q.dur(c) or 3.0))
+    kf = dict(c.get("kf") or {})
+    kf.pop("r", None)
+    kf.pop("y", None)
+    sgn = 1.0 if z_in else -1.0
+    if mstyle == "paper_cutout":
+        kf["s"] = [[0.0, 0.84], [cdur, 0.91]]
+        kf["r"] = [[0.0, round(-3.4 * sgn, 2)], [cdur, round(1.8 * sgn, 2)]]
+        kf["x"] = [[0.0, round(-0.03 * sgn, 4)], [cdur, round(0.03 * sgn, 4)]]
+    elif mstyle == "noir_parallax":
+        kf["s"] = [[0.0, 1.14], [cdur, 1.14]]
+        kf["x"] = [[0.0, round(-0.055 * sgn * cam_mult, 4)], [cdur, round(0.055 * sgn * cam_mult, 4)]]
+    elif mstyle == "thriller_punch":
+        kf["s"] = [[0.0, 1.22], [min(0.45, cdur * 0.35), 1.08], [cdur, 1.02]]
+        kf["r"] = [[0.0, round(1.8 * sgn, 2)], [cdur, 0.0]]
+        kf["x"] = [[0.0, 0.0], [cdur, round(0.02 * sgn, 4)]]
+    elif mstyle == "viral_pop":
+        kf["s"] = [[0.0, 0.94], [min(0.30, cdur * 0.25), 1.08], [cdur, 1.14]]
+        kf["x"] = [[0.0, 0.0], [cdur, round(-0.018 * sgn, 4)]]
+    elif mstyle == "handheld_dossier":
+        kf["s"] = [[0.0, 1.06], [cdur * 0.5, 1.13], [cdur, 1.08]]
+        kf["x"] = [[0.0, round(-0.025 * sgn, 4)], [cdur * 0.5, round(0.025 * sgn, 4)], [cdur, round(-0.01 * sgn, 4)]]
+        kf["r"] = [[0.0, round(-1.2 * sgn, 2)], [cdur, round(1.2 * sgn, 2)]]
+    elif mstyle == "ocean_drift":
+        kf["s"] = [[0.0, 1.02], [cdur, round(1.12 * cam_mult, 3)]]
+        kf["y"] = [[0.0, -0.02], [cdur, 0.02]]
+        kf["x"] = [[0.0, round(-0.02 * sgn, 4)], [cdur, round(0.02 * sgn, 4)]]
+    elif mstyle == "news_snap":
+        kf["s"] = [[0.0, 1.08 if z_in else 1.02], [cdur, 1.02 if z_in else 1.10]]
+        kf["x"] = [[0.0, 0.0], [cdur, 0.0]]
+    else:  # archival_push
+        kf["s"] = [[0.0, 1.02 if z_in else 1.16], [cdur, 1.16 if z_in else 1.02]]
+        kf["x"] = [[0.0, round(-0.022 * sgn, 4)], [cdur, round(0.022 * sgn, 4)]]
+    c["kf"] = kf
+    c["ken_burns"] = True
+    c["doc_kb"] = tpl_id or True
+
+
 def sync_documentary_template_duration(win) -> bool:
     """Keep active documentary template Look FX covering 100% of the timeline when videos/B-roll are added later."""
     cfg = (getattr(win, "ov", None) or {}).get("active_doc_tpl")
@@ -482,8 +492,7 @@ def sync_documentary_template_duration(win) -> bool:
         ]
         for ci, c in enumerate(vis_clips):
             if not c.get("ken_burns"):
-                c["ken_burns"] = True
-                c["zoom"] = "in" if (ci % 2 == 0) else "out"
+                _ken_burns(c, ci, tpl.get("motion_style") or "archival_push", 1.0, cfg.get("id") or "")
                 changed = True
     if changed and hasattr(win, "view"):
         win.view.fx_items = win.fx_items()
@@ -514,6 +523,19 @@ def clear_documentary_template(win) -> int:
     win.ov["layers"] = new_layers
     for c in list(win.clips or []) + [a for a in (win.aclips or []) if int(a.get("vt") or 0) >= 1]:
         c.pop("adj", None)
+        if c.pop("doc_kb", None):  # the template's camera motion goes too
+            kf = {k: v for k, v in (c.get("kf") or {}).items() if k not in ("x", "y", "s", "r")}
+            if kf:
+                c["kf"] = kf
+            else:
+                c.pop("kf", None)
+            c.pop("ken_burns", None)
+            c.pop("zoom", None)
+            removed += 1
+        if c.pop("doc_tr", None):  # and its transitions
+            c.pop("trans", None)
+            c.pop("trans_d", None)
+            removed += 1
     win.__dict__.get("_vt_adj", {}).clear()
     win.__dict__.get("_vt_fx", {}).clear()
     win.view._clip_fx_cache = (None, None)

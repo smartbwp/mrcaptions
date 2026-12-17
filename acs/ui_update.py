@@ -27,16 +27,16 @@ QFrame#updhead { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #102
 QLabel#updtitle { font-size: 19px; font-weight: 700; color: #F8FAFC; }
 QLabel#updsub { color: #94A3B8; font-size: 12.5px; }
 QLabel#verold { background: #1B212C; color: #CBD5E1; border: 1px solid #2A3342; border-radius: 8px; padding: 3px 10px; font-weight: 600; }
-QLabel#vernew { background: #20D95B; color: #04240F; border-radius: 8px; padding: 3px 10px; font-weight: 700; }
+QLabel#vernew { background: #3EA76A; color: #04240F; border-radius: 8px; padding: 3px 10px; font-weight: 700; }
 QLabel#updsec { color: #E2E8F0; font-weight: 700; font-size: 12.5px; }
 QTextBrowser#notes { background: #151922; border: 1px solid #232B38; border-radius: 8px; padding: 10px 12px;
                      color: #CBD5E1; font-size: 12.5px; }
 QLabel#updnote { color: #8B95A5; font-size: 11.5px; }
 QProgressBar#updbar { background: #1B212C; border: none; border-radius: 5px; height: 8px; }
-QProgressBar#updbar::chunk { background: #20D95B; border-radius: 5px; }
+QProgressBar#updbar::chunk { background: #3EA76A; border-radius: 5px; }
 QPushButton#updlink { background: transparent; border: none; color: #8B95A5; text-decoration: underline; }
 QPushButton#updlink:hover { color: #F1F5F9; }
-QFrame#toast { background: #141821; border: 1px solid #263244; border-left: 3px solid #20D95B; border-radius: 10px; }
+QFrame#toast { background: #141821; border: 1px solid #263244; border-left: 3px solid #3EA76A; border-radius: 10px; }
 QLabel#toasttitle { color: #F8FAFC; font-weight: 700; font-size: 13px; background: transparent; }
 QLabel#toasttext { color: #94A3B8; font-size: 11.5px; background: transparent; }
 QPushButton#toastx { background: transparent; border: none; color: #64748B; font-size: 13px; padding: 0 4px; }
@@ -143,9 +143,9 @@ class UpdateDialog(QDialog):
         keep.setWordWrap(True)
         body.addWidget(keep)
         manual = QLabel(
-            'Manual download: <a style="color:#3FD425;" href="https://saeedai.com/free-auto-caption-generator/">'
+            'Manual download: <a style="color:#3EA76A;" href="https://saeedai.com/free-auto-caption-generator/">'
             'saeedai.com/free-auto-caption-generator</a> &nbsp;·&nbsp; '
-            'Channel: <a style="color:#3FD425;" href="https://www.youtube.com/@SaeedBwp">Saeed Bwp (YouTube)</a>'
+            'Channel: <a style="color:#3EA76A;" href="https://www.youtube.com/@SaeedBwp">Saeed Bwp (YouTube)</a>'
         )
         manual.setObjectName("updnote")
         manual.setOpenExternalLinks(True)

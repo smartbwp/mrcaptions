@@ -70,7 +70,7 @@ def _fmt_dur_badge(sec):
     return f"{s // 60}:{s % 60:02d}"
 
 
-def _waveform_thumb(seed_key: str, w: int, h: int, accent: str = "#16D94A", label: str = "AUDIO") -> QIcon:
+def _waveform_thumb(seed_key: str, w: int, h: int, accent: str = "#3BA166", label: str = "AUDIO") -> QIcon:
     im = QImage(w * 2, h * 2, QImage.Format_RGB32)
     p = QPainter(im)
     p.setRenderHint(QPainter.Antialiasing, True)

@@ -366,6 +366,29 @@ def is_moving(c):
                 or any(abs(t[p] - DEF[p]) > 1e-4 for p in KF_PROPS) or t.get("fh") or t.get("fv"))
 
 
+def main_moving(c):
+    """A main-track (V1) clip with its own position / scale / rotation (camera moves, angles, Ken Burns)."""
+    if any((c.get("kf") or {}).get(p) for p in KF_PROPS):
+        return True
+    t = c.get("tf") or {}
+    return any(abs(float(t.get(p, DEF[p])) - DEF[p]) > 1e-4 for p in KF_PROPS)
+
+
+def main_state(c, lt):
+    """{"x", "y", "s", "r"} of a main-track clip at local time lt, or None when it doesn't move."""
+    if not main_moving(c):
+        return None
+    return {p: float(base(c, p, lt)) for p in KF_PROPS}
+
+
+def main_filters(c, d, W, H, fps):
+    """ffmpeg filters that move / scale / turn a main-track clip's W x H picture the way the player draws it."""
+    kf = {k: v for k, v in (c.get("kf") or {}).items() if k in KF_PROPS}
+    t = {k: v for k, v in (c.get("tf") or {}).items() if k in KF_PROPS}
+    m = dict(c, kf=kf, tf=t, anim={})
+    return [f for f in layer_filters(m, d, W, H, fps, W, H) if f.startswith(("pad=", "perspective=", "crop="))]
+
+
 # ------------------------------------------------------------------ keyframe editing
 def set_value(c, prop, lt, v):
     """Changing a property: a keyframe at lt when the property already has keyframes, else the static value."""
@@ -569,7 +592,8 @@ def adj(c):
     """The clip's colour settings: its look's values, then its own sliders on top."""
     a = c.get("adj") or {}
     out = dict(ADJ_DEF)
-    out.update(LOOK_BY_ID.get(a.get("look") or "none", {}))
+    lk = a.get("look") or "none"
+    out.update(LOOK_BY_ID.get(lk if isinstance(lk, str) else "none", {}))
     for k in ADJ_DEF:
         if k in a:
             out[k] = a[k]

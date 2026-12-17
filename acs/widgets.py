@@ -3,7 +3,7 @@ from collections import OrderedDict
 import os
 import threading
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QThread, QTimer, Signal, QSize
+from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, QThread, QTimer, Signal, QSize
 from PySide6.QtGui import (QColor, QFont, QFontMetricsF, QImage, QLinearGradient, QPainter, QPen, QPixmap, QBrush,
                            QPainterPath)
 from PySide6.QtWidgets import QSizePolicy, QWidget
@@ -12,7 +12,7 @@ from . import captions as C
 from . import design_system as DS
 from .render import draw_caption, resolve
 
-ACCENT = QColor("#5BFF3A")
+ACCENT = QColor("#5DC387")
 
 
 class _FxPreviewWorker(QThread):
@@ -113,6 +113,7 @@ class VideoView(_VideoViewBase):
         self.setLayoutDirection(Qt.LeftToRight)
         self.fit = "fit"       # fit / blur / fill (Shorts canvas)
         self.zoom = 1.0        # clip zoom (Ken Burns) at this moment
+        self.mtf = None        # main-track clip position / scale / rotation now (camera moves, angles), or None
         self.flash = None      # (colour, opacity) of a clip's start transition
         self.xf = None         # (transition id, progress, last picture of the clip before, its zoom)
         self.vlayers = []      # (picture, motion state) of the video tracks above the main track, bottom first
@@ -359,8 +360,11 @@ class VideoView(_VideoViewBase):
             dpr = 1.0 if self.playing else self.devicePixelRatioF()
             lim = max(64, int(max(tr.width(), tr.height()) * dpr * (1.6 if self.zoom and self.zoom > 1.01 else 1.0)))
             if self.playing and pq != "full":
-                # Keep playback sharp (up to 1280px / 720p normal, 854px / 480p with heavy pixel FX)
-                lim = min(lim, 854 if has_fx else 1280)
+                # Keep playback sharp (up to 1280px / 720p normal, 854px / 480p with heavy pixel FX). Low-end
+                # profiles and memory pressure preview lighter (854px / 640px) so playback keeps its frame rate.
+                from .playback_optimizer import PLAYBACK_OPT as _PO
+                light = getattr(_PO, "lightweight", False) or _PO.quality_scale < 0.99
+                lim = min(lim, (640 if has_fx else 854) if light else (854 if has_fx else 1280))
             if max(frame.width(), frame.height()) > lim * 1.15:
                 k = (frame.cacheKey(), lim, self.playing)
                 if getattr(self, "_fit_cache", (None,))[0] != k:
@@ -388,7 +392,7 @@ class VideoView(_VideoViewBase):
             self._adj_cache = (key, M.adjust_image(frame, c))
         return self._adj_cache[1]
 
-    def _draw_pic(self, p, tr, frame, zoom, use_bgrm):
+    def _draw_pic(self, p, tr, frame, zoom, use_bgrm, mt=None):
         """The picture (fit / blur / fill, zoom, removed background) into rect tr."""
         if getattr(self, "checkerboard", False) and not getattr(self, "_suppress_guides", False):
             p.save()
@@ -424,6 +428,11 @@ class VideoView(_VideoViewBase):
             p.fillRect(tr, QColor(0, 0, 0, 40))
         k *= zoom
         fr = QRectF(tr.center().x() - fw * k / 2, tr.center().y() - fh * k / 2, fw * k, fh * k)
+        if mt:  # the clip's own camera move / angle, as the export draws it
+            p.translate(tr.center().x() + mt["x"] * tr.width(), tr.center().y() + mt["y"] * tr.height())
+            p.rotate(mt["r"])
+            p.scale(mt["s"], mt["s"])
+            p.translate(-tr.center().x(), -tr.center().y())
         if use_bgrm and self.bgrm is not None and self.fg is not None:
             fill = self.bgrm.get("fill") or "color"
             if fill == "blur":
@@ -519,7 +528,7 @@ class VideoView(_VideoViewBase):
                 v1_pic = self._adjusted(self.frame, has_fx=True)
                 if v1_fx:
                     v1_pic = self._apply_fx_preview(v1_pic, v1_fx)
-                self._draw_pic(qp, QRectF(0, 0, iw, ih), v1_pic, self.zoom, not self.playing)
+                self._draw_pic(qp, QRectF(0, 0, iw, ih), v1_pic, self.zoom, not self.playing, self.mtf)
             else:
                 qp.fillRect(0, 0, iw, ih, QColor("#000000"))
             if draw_at_v1:
@@ -578,7 +587,7 @@ class VideoView(_VideoViewBase):
                 iw, ih = max(2, int(tr.width())), max(2, int(tr.height()))
                 cur = QImage(iw, ih, QImage.Format_RGB32)
                 q = QPainter(cur)
-                self._draw_pic(q, QRectF(0, 0, iw, ih), self._adjusted(cur_src), self.zoom, True)
+                self._draw_pic(q, QRectF(0, 0, iw, ih), self._adjusted(cur_src), self.zoom, True, self.mtf)
                 q.end()
                 pv = QImage(iw, ih, QImage.Format_RGB32)
                 q = QPainter(pv)
@@ -598,7 +607,7 @@ class VideoView(_VideoViewBase):
                 pic = self._adjusted(self.frame, has_fx=bool(v1_active_px))
                 if v1_active_px:
                     pic = self._apply_fx_preview(pic, v1_active_px)
-                self._draw_pic(p, tr, pic, self.zoom, not self.playing)
+                self._draw_pic(p, tr, pic, self.zoom, not self.playing, self.mtf)
                 if self.flash and self.flash[0]:
                     c = QColor(self.flash[0])
                     c.setAlphaF(max(0.0, min(1.0, self.flash[1])))
@@ -1104,7 +1113,7 @@ class VideoView(_VideoViewBase):
 
         # PRIORITY 5 (Lowest): Underlying Video / B-Roll clip transform handles & selection
         if self._handle_press(pos):
-            self.drag_state = "TRANSFORM_HANDLE_DRAGGING" if (self._lg and self._lg[0] != "move") else "CLIP_DRAGGING"
+            self.drag_state = "TRANSFORM_HANDLE_DRAGGING" if (self._lg and self._lg.get("mode") != "move") else "CLIP_DRAGGING"
             self.update()
             return
         n = self._layer_hit(pos)
@@ -1315,10 +1324,10 @@ def template_thumb(tpl, opts, w=150, h=96, fav=False, dpr=1.0):
         br = QRectF(5, h - 17, bw, 13)
         is_em = "Emoji" in btxt
         is_wh = "Word" in btxt or "Kinetic" in btxt
-        p.setPen(QPen(QColor("#16D94A" if is_em else ("#12DCEB" if is_wh else "#475569")), 0.8))
+        p.setPen(QPen(QColor("#3BA166" if is_em else ("#12DCEB" if is_wh else "#475569")), 0.8))
         p.setBrush(QColor(8, 22, 16, 210) if is_em else (QColor(8, 24, 32, 210) if is_wh else QColor(18, 22, 28, 200)))
         p.drawRoundedRect(br, 4.0, 4.0)
-        p.setPen(QColor("#5BFF3A" if is_em else ("#67e8f9" if is_wh else "#cbd5e1")))
+        p.setPen(QColor("#5DC387" if is_em else ("#67e8f9" if is_wh else "#cbd5e1")))
         p.drawText(br, Qt.AlignCenter, btxt)
     if fav:
         p.setPen(QColor("#FFD54A"))
@@ -1347,6 +1356,20 @@ def Q_dur(c):
 def Q_speed(c):
     return float(c.get("speed") or 1.0)
 
+
+
+class ResizeRelay(QObject):
+    """Calls `fn` whenever the watched widget is resized (used to keep the timeline as wide as its view)."""
+
+    def __init__(self, watched, fn):
+        super().__init__(watched)
+        self._fn = fn
+        watched.installEventFilter(self)
+
+    def eventFilter(self, obj, ev):
+        if ev.type() == QEvent.Resize:
+            self._fn()
+        return False
 
 class Timeline(QWidget):
     """CapCut-like timeline: ruler, captions track, main video track (clips back to back), its linked audio
@@ -1419,6 +1442,11 @@ class Timeline(QWidget):
         self.csel = ("", -1)
         self.waves = {}      # src -> (env, rate)
         self.thumbs = {}     # (src, rounded in) -> QImage (bounded LRU)
+        from collections import OrderedDict as _OD
+        self.strip = _OD()   # filmstrip frames (src, source time) -> QImage, newest last (bounded)
+        self.want_strip = None  # fn(src, t, key): the window loads that frame in the background
+        self._strip_seen = set()  # keys on screen at the last paint (a stale request is skipped)
+        self.strip_fail = set()   # frames that could not be read (not asked for again)
         self._wave_cache = {}  # bounded waveform QLineF geometry cache
         self.show_waveform = True
         self.drag = None
@@ -1851,7 +1879,7 @@ class Timeline(QWidget):
         for a in self.aclips:
             if a is skip or (isinstance(skip, (set, frozenset)) and id(a) in skip):
                 continue
-            pts += [a.get("start", 0.0), a.get("start", 0.0) + (a["out"] - a["in"])]
+            pts += [a.get("start", 0.0), a.get("start", 0.0) + Q_dur(a)]
         for c in self.caps:
             pts += [c["s"], c["e"]]
         sts = self._starts()
@@ -1970,7 +1998,7 @@ class Timeline(QWidget):
         if kind == "c":
             return QRectF(self.x_of(o["s"]), self.CAP_Y, max(2.0, (o["e"] - o["s"]) * self.pps), self.CAP_H)
         if kind == "v":
-            return QRectF(x0, self.VID_Y, max(2.0, (o["out"] - o["in"]) * self.pps), self.AUD_Y + self.AUD_H - self.VID_Y)
+            return QRectF(x0, self.VID_Y, max(2.0, Q_dur(o) * self.pps), self.AUD_Y + self.AUD_H - self.VID_Y)
         w = max(4.0, Q_dur(o) * self.pps)
         xa = self.x_of(o["start"])
         if o.get("vt"):
@@ -2240,7 +2268,9 @@ class Timeline(QWidget):
         w = int(max(self.duration, 1) * self.pps) + pad
         self.setMinimumWidth(w)
         vp = self.parent().height() if self.parent() is not None else 0
-        self.resize(w, max(vp, self.minimumHeight()))
+        # never narrower than the visible area: a short or empty edit left a bare strip to the right
+        vw = self.parent().width() if self.parent() is not None else 0
+        self.resize(max(w, vw), max(vp, self.minimumHeight()))
 
     def set_data(self, caps, duration, clips=None, aclips=None):
         # a list replaced (undo, load, captions re-made): its marks go (their objects are gone)
@@ -2313,7 +2343,8 @@ class Timeline(QWidget):
             a = s_in + (vis.left() - x0) / self.pps
         right = min(x0 + w_px, vis.right() + 2) if vis is not None else x0 + w_px
         i0 = max(0, int(a * rate) // stride * stride)
-        i1 = min(len(env), int(s_out * rate))
+        # only what is on screen: on a 3-hour clip the rest is millions of samples
+        i1 = min(len(env), int(s_out * rate), int((s_in + (right - x0) / self.pps) * rate) + 2 * stride)
         if i1 <= i0:
             return
         half = h / 2.0 - 2.0
@@ -2400,14 +2431,46 @@ class Timeline(QWidget):
             p.drawLine(QPointF(rect.left() + 4, rect.top() + 1.5), QPointF(rect.right() - 4, rect.top() + 1.5))
         p.restore()
 
+    STRIP_STEPS = (0.5, 1.0, 2.0, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0, 600.0, 1200.0, 3600.0)
+
+    def _strip_frame(self, src, st, tile_sec, fallback):
+        """Filmstrip: the frame for a tile at source time st (snapped to a grid that follows the zoom, so the
+        same frames are reused while scrolling), else the clip's first frame until it is loaded."""
+        step = next((x for x in self.STRIP_STEPS if x >= tile_sec), self.STRIP_STEPS[-1])
+        key = (src, round(int(max(0.0, st) / step) * step, 2))
+        self._strip_seen.add(key)
+        img = self.strip.get(key)
+        if img is not None:
+            self.strip.move_to_end(key)
+            return img
+        if self.want_strip is not None and key not in self.strip_fail:
+            self.want_strip(src, key[1], key)
+        return fallback
+
+    def _strip_tiles(self, p, img, src, s_in, sp, x0, x1, y, th, r, still):
+        """Tiles across a clip, only those on screen; a video shows its frames along time (filmstrip)."""
+        tw = img.width() * th / max(1, img.height())
+        if tw < 4:
+            p.drawImage(QRectF(x0 + 2, y, tw, th), img)
+            return
+        xx = x0 + 2
+        xx += max(0, int((r.left() - xx) // (tw + 1))) * (tw + 1)
+        x_end = min(x1, r.right() + tw + 1)
+        tile_sec = (tw + 1) / self.pps * sp
+        while xx < x_end:
+            im = img if still else self._strip_frame(src, s_in + (xx - x0) / self.pps * sp, tile_sec, img)
+            p.drawImage(QRectF(xx, y, tw, th), im)
+            xx += tw + 1
+
     def _paint_main(self, ev):
         p = QPainter(self)
         r = ev.rect()
+        self._strip_seen = set()
         p.fillRect(r, QColor(DS.TL_BG))
         if self.duration <= 0 and not self.clips and not self.aclips:
-            box = QRectF(30, self.CAP_Y, max(300, self.parent().width() - 60 if self.parent() else 600),
-                         self.SFX_Y + self.SFX_H - self.CAP_Y - 6)
-            p.setPen(QPen(QColor("#5BFF3A") if self.drop_hint else QColor("#3a3a3a"), 1, Qt.DashLine))
+            box = QRectF(20, self.CAP_Y + 4, max(300, self.width() - 40),
+                         max(60, min(self.height() - 12, self.SFX_Y + self.SFX_H) - self.CAP_Y - 8))
+            p.setPen(QPen(QColor("#5DC387") if self.drop_hint else QColor("#3a3a3a"), 1, Qt.DashLine))
             p.drawRect(box)
             p.setPen(QColor("#bdbdbd"))
             p.drawText(box, Qt.AlignCenter, "🎞  " + self.placeholder)
@@ -2472,14 +2535,8 @@ class Timeline(QWidget):
             p.setClipRect(vb)
             img = self.thumbs.get((c["src"], round(c["in"], 1)))
             if img is not None and not img.isNull():
-                th = self.VID_H - 4
-                tw = img.width() * th / max(1, img.height())
-                xx = x0 + 2
-                while xx < x1:
-                    p.drawImage(QRectF(xx, self.VID_Y + 2, tw, th), img)
-                    xx += tw + 1
-                    if tw < 4:
-                        break
+                self._strip_tiles(p, img, c["src"], c["in"], Q_speed(c), x0, x1, self.VID_Y + 2, self.VID_H - 4, r,
+                                  bool(c["info"].get("image")))
             p.fillRect(QRectF(x0, self.VID_Y, vb.width(), 16), QColor(0, 0, 0, 150))
             p.setPen(QColor("#ffffff"))
             import os as _os
@@ -2509,7 +2566,7 @@ class Timeline(QWidget):
                 bx = x0 + 10 if i == 0 else x0
                 cy = self.VID_Y + self.VID_H / 2
                 p.setPen(QPen(QColor("#ffffff"), 2) if self.tsel == i else QPen(QColor("#111"), 1))
-                p.setBrush(QColor("#5BFF3A"))
+                p.setBrush(QColor("#5DC387"))
                 p.drawRoundedRect(QRectF(bx - 9, cy - 9, 18, 18), 4, 4)
                 bt = QPainterPath(QPointF(bx - 5, cy - 5))
                 bt.lineTo(bx + 5, cy + 5)
@@ -2541,13 +2598,9 @@ class Timeline(QWidget):
                 p.save()
                 p.setClipRect(vb)
                 img = self.thumbs.get((a["src"], round(a["in"], 1)))
-                if img is not None and not img.isNull():
-                    th = oh - 18
-                    tw = img.width() * th / max(1, img.height())
-                    xx = x0 + 2
-                    while xx < x1 and tw >= 4:
-                        p.drawImage(QRectF(xx, y + 16, tw, th), img)
-                        xx += tw + 1
+                if img is not None and not img.isNull() and oh - 18 >= 4:
+                    self._strip_tiles(p, img, a["src"], a["in"], Q_speed(a), x0, x1, y + 16, oh - 18, r,
+                                      bool(a["info"].get("image")))
                 p.fillRect(QRectF(x0, y, vb.width(), 15), col.darker(140))
                 p.setPen(QColor("#ffffff"))
                 import os as _os
@@ -2579,7 +2632,7 @@ class Timeline(QWidget):
                     cy = y + oh / 2
                     bsel = self.tsel == ("a", j)
                     p.setPen(QPen(QColor("#ffffff"), 2) if bsel else QPen(QColor("#111"), 1))
-                    p.setBrush(QColor("#5BFF3A"))
+                    p.setBrush(QColor("#5DC387"))
                     p.drawRoundedRect(QRectF(bx - 9, cy - 9, 18, 18), 4, 4)
                     bt = QPainterPath(QPointF(bx - 5, cy - 5))
                     bt.lineTo(bx + 5, cy + 5)
@@ -2761,7 +2814,7 @@ class Timeline(QWidget):
             p.save()
             p.setPen(QPen(QColor(32, 217, 91, 90), 4.0))
             p.drawLine(QPointF(sx, self.RULER), QPointF(sx, self.height()))
-            p.setPen(QPen(QColor("#20D95B"), 1.4, Qt.DashLine))
+            p.setPen(QPen(QColor("#3EA76A"), 1.4, Qt.DashLine))
             p.drawLine(QPointF(sx, self.RULER), QPointF(sx, self.height()))
             p.restore()
         # playhead: CapCut-style razor-sharp white needle + emerald timecode pill
@@ -2985,6 +3038,21 @@ class Timeline(QWidget):
     def _near_head(self, pos):
         return abs(pos.x() - self.x_of(self.t)) <= 7 or pos.y() <= self.RULER
 
+    def _head_grab(self, pos):
+        """Would a press here grab the playhead? Always on the ruler; on a track only near the line, never on a
+        clip's / caption's trim edge, and over a clip / caption body only right on the line (4 px), so a press
+        next to the playhead on a clip still drags that clip."""
+        if pos.y() <= self.RULER:
+            return True
+        if not self._near_head(pos):
+            return False
+        cp, tp = self._hit_clip(pos)[2], self._hit(pos)[1]
+        if cp in ("l", "r") or tp in ("l", "r"):
+            return False
+        if cp == "m" or tp == "m":
+            return abs(pos.x() - self.x_of(self.t)) <= 4
+        return True
+
     def mousePressEvent(self, e):
         if self.duration <= 0 and not self.clips and not self.aclips:
             return
@@ -3003,8 +3071,9 @@ class Timeline(QWidget):
             self.mk_sel = None
             self.update()
         kind, it, part = self._hit_item(pos) if pos.y() > self.RULER else (None, None, None)
-        if it is None and self._near_head(pos) and (pos.y() <= self.RULER or
-                                                     (self._hit_clip(pos)[1] < 0 and self._hit(pos)[0] < 0)):  # grab the playhead (or the ruler) and drag it
+        # grab the playhead (or the ruler) and drag it. Over a clip or caption the playhead still wins, unless the
+        # press is on that clip's / caption's trim edge (so edges stay trimmable where the playhead stands)
+        if it is None and self._head_grab(pos):
             self.scrub = True
             self.setCursor(Qt.SizeHorCursor)
             self.seek.emit(min(self.duration, self.snap_point(self.t_of(pos.x()))))
@@ -3034,8 +3103,6 @@ class Timeline(QWidget):
                               lane=(self.below_lanes.get(id(it), 0) if it.get("below_cap") else self.lanes.get(id(it), 0)),
                               below_cap=bool(it.get("below_cap")), vtrack=it.get("vtrack"),
                               orig_lane=it.get("lane"), orig_vtrack=it.get("vtrack"), moved=False)
-            if part == "m":
-                self.seek.emit(max(a, min(self.t_of(pos.x()), b - 0.01)))
             self.update()
             return
         self.isel = None
@@ -3055,8 +3122,6 @@ class Timeline(QWidget):
             self.drag = dict(i=i, part=part, x=pos.x(), y=pos.y(), s=c["s"], e=c["e"],
                              word_idx=self._word_at_x(c, pos.x()), orig_lane=c.get("lane"),
                              to_lane=None, extract_word=False, moved=False)
-            if part == "m":
-                self.seek.emit(max(c["s"], min(self.t_of(pos.x()), c["e"] - 0.01)))
             self.update()
             return
         ah = self._hit_audio(pos) if self.mode == "select" and not (
@@ -3134,8 +3199,6 @@ class Timeline(QWidget):
                 if cgroup:
                     self.cdrag["cgroup"] = cgroup
                 self.cdrag["dup"] = False
-            if part == "m":
-                self.seek.emit(min(self.duration, self.t_of(pos.x())))
         else:
             add = bool(mods & (Qt.ControlModifier | Qt.ShiftModifier))
             # an empty spot: drag a box to mark several items (CapCut); a plain click moves the playhead there
@@ -3351,7 +3414,7 @@ class Timeline(QWidget):
             if it0 is not None:
                 self.setCursor(Qt.SizeHorCursor if part0 in ("l", "r") else Qt.OpenHandCursor)
                 return
-            if self._near_head(pos):
+            if self._head_grab(pos):
                 self.setCursor(Qt.SizeHorCursor)
                 return
             i, part = self._hit(pos)
@@ -3658,7 +3721,7 @@ class Timeline(QWidget):
                     else:
                         ins_i = len(self.clips)
                         for k, cc in enumerate(self.clips):
-                            mid = self.x_of(sts[k] + (cc["out"] - cc["in"]) / 2)
+                            mid = self.x_of(sts[k] + Q_dur(cc) / 2)
                             if pos.x() < mid:
                                 ins_i = k
                                 break
@@ -3683,9 +3746,9 @@ class Timeline(QWidget):
                     self.update()
                     return
                 sts = self._starts()
-                ins_i, ins_x = len(self.clips), self.x_of(sum(x["out"] - x["in"] for x in self.clips))
+                ins_i, ins_x = len(self.clips), self.x_of(sum(Q_dur(x) for x in self.clips))
                 for k, cc in enumerate(self.clips):
-                    mid = self.x_of(sts[k] + (cc["out"] - cc["in"]) / 2)
+                    mid = self.x_of(sts[k] + Q_dur(cc) / 2)
                     if pos.x() < mid:
                         ins_i, ins_x = k, self.x_of(sts[k])
                         break
@@ -3709,7 +3772,7 @@ class Timeline(QWidget):
                     C.retime(cp_, s0 + delta, e0 + delta)
             elif d["part"] == "m":
                 self.setCursor(Qt.ClosedHandCursor)
-                a["start"] = max(0.0, self.snap_move(d["start"] + dt, a["out"] - a["in"], a))
+                a["start"] = max(0.0, self.snap_move(d["start"] + dt, Q_dur(a), a))
                 if a.get("vt"):  # up / down to another video track (the empty top row = a new track)
                     row = self._row(pos.y())
                     d["to"], d["ins"], d["ins_i"] = None, None, None
@@ -5197,7 +5260,7 @@ class LiquidFishBar(QWidget):
         else:
             bg = QLinearGradient(0.0, 0.0, w, 0.0)
             bg.setColorAt(0.0, QColor("#12DCEB"))
-            bg.setColorAt(1.0, QColor("#16D94A" if self._state == "completed" else "#3FD425"))
+            bg.setColorAt(1.0, QColor("#3BA166" if self._state == "completed" else "#3EA76A"))
             p.setPen(QPen(bg, 1.5))
         p.setBrush(Qt.NoBrush)
         p.drawRoundedRect(rect, rad, rad)
@@ -5275,7 +5338,7 @@ class CatPlayheadOverlay(QWidget):
         super().hideEvent(e)
 
     def sync_pos(self):
-        if not self.enabled or _CAT_PM is None or _CAT_PM.isNull():
+        if not self.enabled or _CAT_PM is None or _CAT_PM.isNull() or self.tl.duration <= 0:
             self.hide()
             return
         x_vp = self.tl.x_of(self.tl.t) - self.scroll.horizontalScrollBar().value()
@@ -5516,12 +5579,12 @@ class BlueOceanFishProgress(QWidget):
                 fg.setColorAt(1.0, QColor("#f59e0b"))
             elif self._state == self.STATE_COMPLETED:
                 fg.setColorAt(0.0, QColor("#06b6d4"))
-                fg.setColorAt(0.55, QColor("#10d981"))
-                fg.setColorAt(1.0, QColor("#00D94A"))
+                fg.setColorAt(0.55, QColor("#3A9C71"))
+                fg.setColorAt(1.0, QColor("#3A9C63"))
             else:
                 fg.setColorAt(0.0, QColor("#0284c7"))
                 fg.setColorAt(0.50, QColor("#14c8d8"))
-                fg.setColorAt(1.0, QColor("#00D94A"))
+                fg.setColorAt(1.0, QColor("#3A9C63"))
             p.fillRect(fill_rect, fg)
 
             # Subtle animated water shimmer wave strictly inside filled portion
@@ -5655,7 +5718,7 @@ class BlueOceanFishProgress(QWidget):
         # 4. Outer rounded capsule border (subtle neon-green accent by default)
         p.setClipping(False)
         b_col = {
-            self.STATE_COMPLETED: QColor("#00D94A"),
+            self.STATE_COMPLETED: QColor("#3A9C63"),
             self.STATE_FAILED: QColor("#ef4444"),
             self.STATE_PAUSED: QColor("#f59e0b"),
             self.STATE_CANCELLED: QColor("#f59e0b"),
