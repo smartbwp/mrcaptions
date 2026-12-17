@@ -17,7 +17,34 @@ def _run(cmd, timeout=5):
 
 
 def _win_mem():
-    """Return (total_gb, avail_gb, load_pct) using GlobalMemoryStatusEx."""
+    """Return (total_gb, avail_gb, load_pct). MRC_SIMULATE_RAM_GB=4 makes a bigger PC report itself as a
+    4 GB one (diagnostics and testing of the low-end profile)."""
+    tot, avail, load = _real_mem()
+    sim = os.environ.get("MRC_SIMULATE_RAM_GB")
+    if sim:
+        try:
+            st = float(sim)
+            if st > 0 and (tot <= 0 or st < tot):
+                used = max(0.0, tot - avail) if tot > 0 else 0.0
+                avail = round(max(0.1, min(avail, st - max(used, st * 0.7))), 2)  # a 4 GB Windows PC is ~70% used at idle
+                tot, load = st, int(round(100.0 * (st - avail) / st))
+        except ValueError:
+            pass
+    return tot, avail, load
+
+
+def _real_mem():
+    """(total_gb, avail_gb, load_pct) using GlobalMemoryStatusEx, or /proc/meminfo off Windows."""
+    if os.name != "nt":
+        try:
+            kv = {}
+            for ln in open("/proc/meminfo"):
+                k, v = ln.split(":", 1)
+                kv[k] = float(v.split()[0]) / (1024.0 ** 2)
+            tot, avail = kv["MemTotal"], kv.get("MemAvailable", kv.get("MemFree", 0.0))
+            return round(tot, 2), round(avail, 2), int(round(100.0 * (tot - avail) / tot)) if tot else 0
+        except Exception:
+            return 0.0, 0.0, 0
     class MEMORYSTATUSEX(ctypes.Structure):
         _fields_ = [
             ("dwLength", ctypes.c_ulong),
@@ -188,7 +215,15 @@ def cpu_load_pct():
 def app_memory_mb():
     """Return current process (working_set_mb, private_mb) or (None, None) if unavailable."""
     if os.name != "nt":
-        return None, None
+        try:
+            kv = {}
+            for ln in open("/proc/self/status"):
+                if ln.startswith(("VmRSS", "RssAnon")):
+                    k, v = ln.split(":", 1)
+                    kv[k] = round(float(v.split()[0]) / 1024.0, 1)
+            return kv.get("VmRSS"), kv.get("RssAnon", kv.get("VmRSS"))
+        except Exception:
+            return None, None
     try:
         from ctypes import wintypes
         class PROCESS_MEMORY_COUNTERS_EX(ctypes.Structure):

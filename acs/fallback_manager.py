@@ -35,4 +35,11 @@ def run_with_fallback(attempts, run_fn, on_fallback=None):
             nxt = attempts[idx + 1]
             on_fallback(att, nxt, reason)
     tail = errors[-1]["stderr"] if errors else "Unknown export error"
+    if errors and errors[-1]["reason"] == "Insufficient RAM or VRAM":
+        import os
+        lim = os.environ.get("MRC_FF_MEM_MB")
+        hint = (f"FFmpeg reached the memory limit you set ({int(lim) / 1024.0:g} GB). Raise it in Performance "
+                "settings, or export at a lower resolution.") if lim else \
+            "The PC ran out of memory while exporting. Close other apps, or export at a lower resolution."
+        raise RuntimeError(f"{hint}\n{tail}")
     raise RuntimeError(f"All export methods failed (last exit {last_rc}):\n{tail}")

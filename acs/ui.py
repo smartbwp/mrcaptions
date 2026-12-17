@@ -960,6 +960,8 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
             mode_pref=self.settings.get("perf_mode", "Auto"),
             auto_protect=self.settings.get("auto_protect", True),
         )
+        from .perf_profiles import apply_user_limits
+        apply_user_limits(self.settings)  # proxies on/off, export CPU and FFmpeg memory limits
         GUARDIAN.snapshot_updated.connect(self._guardian_pill_update)
         GUARDIAN.recovery_needed.connect(self._guardian_critical_checkpoint)
         self._pending_recovery = RECOVERY.detect_unclean_shutdown()
@@ -7349,6 +7351,8 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         f.setMinimumWidth(320)
         self.tl = Timeline()
         self.tl.want_strip = self._want_strip
+        from .resource_budget import BUDGET as _BUDGET
+        _BUDGET.add_trim_hook(self._trim_view_caches)
         self.tl.show_waveform = bool(self.settings.get("waveform", True))
         self.zoom.setValue(self._pps_slider(80.0))
         self.tl.placeholder = tr("drag_material")
@@ -8313,6 +8317,29 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
             on_done=lambda res, b=br: res and b.done.emit(res),
         )
 
+    def _trim_view_caches(self, keep=0.3):
+        """Memory guardian: shrink the timeline filmstrip/thumbnail/waveform caches and preview caches."""
+        tl = getattr(self, "tl", None)
+        if tl is not None:
+            for od in (getattr(tl, "strip", None),):
+                if od is not None:
+                    n = int(len(od) * keep)
+                    while len(od) > n:
+                        od.popitem(last=False)
+            for d in (getattr(tl, "thumbs", None), getattr(tl, "_wave_cache", None)):
+                if isinstance(d, dict) and d:
+                    n = int(len(d) * keep)
+                    for k in list(d.keys())[:len(d) - n]:
+                        d.pop(k, None)
+            tl.update()
+        v = getattr(self, "view", None)
+        if v is not None and isinstance(getattr(v, "_fx_cache", None), dict):
+            n = int(len(v._fx_cache) * keep)
+            for k in list(v._fx_cache.keys())[:len(v._fx_cache) - n]:
+                v._fx_cache.pop(k, None)
+        if keep <= 0.2 and isinstance(getattr(self, "_thumb_cache", None), dict):
+            self._thumb_cache.clear()
+
     def _want_strip(self, src, t, key):
         """A filmstrip frame the timeline wants: loaded in the background, a few at a time, skipped if it has
         scrolled off screen before its turn (a 3-hour clip never makes thousands of frames)."""
@@ -8344,7 +8371,8 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
                 img.loadFromData(data)
                 if not img.isNull():
                     self.tl.strip[key] = img
-                    while len(self.tl.strip) > 600:
+                    from .resource_budget import BUDGET as _B
+                    while len(self.tl.strip) > max(120, min(600, _B.thumb_items * 2)):
                         self.tl.strip.popitem(last=False)
             self.tl.update()  # the next paint asks again for what is still missing on screen
         br.done.connect(done)

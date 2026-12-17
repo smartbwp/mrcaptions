@@ -463,6 +463,15 @@ def _adaptive_export_edit_impl(clips, aclips, caps, st, out, W, H, fps=30.0, bg=
         tl_ctx, encoder=enc_req, quality=quality, fast=fast, compress=bool(comp_lvl),
         caps=caps, st=st, codec_pref=codec,
     )
+    from . import perf_profiles as _PP
+    _cpu_n = int(((prof.get("hardware") or {}).get("cpu") or {}).get("threads") or (os.cpu_count() or 4))
+    _lim = _PP.export_thread_limit(_cpu_n)
+    if _lim:  # the user's CPU limit for exports (Performance settings)
+        plan["ff_threads"] = _lim
+        plan["cap_workers"] = max(1, min(plan["cap_workers"], _lim))
+        plan["reason"] += " · CPU limited to %s%% (%d threads)" % (_PP.USER_LIMITS["export_cpu"], _lim)
+    if _PP.USER_LIMITS.get("ffmpeg_mem_mb"):
+        plan["reason"] += " · FFmpeg memory limit %d MB" % _PP.USER_LIMITS["ffmpeg_mem_mb"]
     log.info("Export Plan: method=%s caption=%s threads=%d low_end=%s reason=%s",
              plan["method_label"], plan["caption_mode"], plan["ff_threads"], plan["low_end_mode"], plan["reason"])
     prog(0.02, f"{plan['method_label']} · {plan['reason']}")
@@ -580,6 +589,8 @@ def _adaptive_export_edit_impl(clips, aclips, caps, st, out, W, H, fps=30.0, bg=
         lbl = f"{'NVIDIA NVENC' if backend == 'nvenc' else ('Intel QSV' if backend == 'qsv' else ('AMD AMF' if backend == 'amf' else 'CPU'))} ({codec})"
         mon.set_method(lbl)
         venc = _codec_flags(backend, codec, fast, quality, big, comp_lvl)
+        if _lim:
+            venc = [str(_lim) if (i > 0 and venc[i - 1] == "-threads") else a for i, a in enumerate(venc)]
         cmd = [tool("ffmpeg"), "-nostdin", "-y", "-v", "error", "-progress", "pipe:1",
                "-threads", str(plan["ff_threads"]), "-filter_complex_threads", str(plan["ff_threads"])] + list(base_args)
         if cap_mode == "pam_crop" and cap_lst:

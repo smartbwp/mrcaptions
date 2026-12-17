@@ -6,7 +6,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from .perf_profiles import PROFILE_MODES
+from .perf_profiles import EXPORT_CPU_CHOICES, FF_MEM_CHOICES, PROFILE_MODES, USER_LIMITS, apply_user_limits
 from .system_guardian import GUARDIAN
 
 
@@ -102,6 +102,7 @@ class SystemGuardianDialog(QDialog):
             _add_row(g_sys, r, k, lb)
 
         for r, (k, lb) in enumerate((
+            ("tier", "PC Tier:"),
             ("profile", "Perf Profile / Proxy:"),
             ("playback", "Playback FPS / Drops:"),
             ("tasks", "Background Tasks:"),
@@ -118,6 +119,7 @@ class SystemGuardianDialog(QDialog):
         cl.setContentsMargins(12, 8, 12, 8)
         cl.setSpacing(8)
         self.auto_prot_cb = QCheckBox("Auto Protection")
+        self.auto_prot_cb.setMinimumWidth(self.auto_prot_cb.sizeHint().width() + 12)
         self.auto_prot_cb.setChecked(GUARDIAN.auto_protect)
         self.auto_prot_cb.toggled.connect(lambda on: setattr(GUARDIAN, "auto_protect", bool(on)))
 
@@ -150,11 +152,47 @@ class SystemGuardianDialog(QDialog):
         cl.addWidget(QLabel("Mode:"))
         cl.addWidget(self.mode_cb)
         cl.addStretch(1)
-        cl.addWidget(opt_b)
-        cl.addWidget(self.pause_b)
-        cl.addWidget(clr_b)
-        cl.addWidget(rep_b)
+        btn_f = QWidget()
+        bl = QHBoxLayout(btn_f)
+        bl.setContentsMargins(0, 0, 0, 0)
+        bl.setSpacing(8)
+        for b in (opt_b, self.pause_b, clr_b, rep_b):
+            b.setMinimumWidth(b.sizeHint().width() + 8)  # never cut a label
+            bl.addWidget(b)
+        bl.addStretch(1)
         v.addWidget(ctrl_f)
+        v.addWidget(btn_f)
+
+        # Editing & export limits (saved in settings)
+        lim_f = QFrame()
+        lim_f.setObjectName("sgCard")
+        ll = QHBoxLayout(lim_f)
+        ll.setContentsMargins(12, 8, 12, 8)
+        ll.setSpacing(8)
+        self.proxy_cb = QCheckBox("Edit with light copies (proxies)")
+        self.proxy_cb.setToolTip("Makes a small copy of big videos for smooth editing. Export always uses the original files.")
+        self.proxy_cb.setChecked(bool(USER_LIMITS.get("proxy_enabled", True)))
+        self.proxy_cb.toggled.connect(lambda on: self._set_limit("proxy_enabled", bool(on)))
+        self.cpu_cb = QComboBox()
+        for val, txt in EXPORT_CPU_CHOICES:
+            self.cpu_cb.addItem(txt, val)
+        self.cpu_cb.setCurrentIndex(max(0, self.cpu_cb.findData(USER_LIMITS.get("export_cpu", "auto"))))
+        self.cpu_cb.setToolTip("How much of the CPU an export may use. Lower keeps the PC usable while it exports.")
+        self.cpu_cb.currentIndexChanged.connect(lambda _i: self._set_limit("export_cpu", self.cpu_cb.currentData()))
+        self.mem_cb = QComboBox()
+        for val, txt in FF_MEM_CHOICES:
+            self.mem_cb.addItem(txt, val)
+        self.mem_cb.setCurrentIndex(max(0, self.mem_cb.findData(USER_LIMITS.get("ffmpeg_mem_mb", 0))))
+        self.mem_cb.setToolTip("Most memory one FFmpeg job (export or proxy) may use on Windows. If an export needs more, "
+                               "it stops with a clear message instead of freezing the PC.")
+        self.mem_cb.currentIndexChanged.connect(lambda _i: self._set_limit("ffmpeg_mem_mb", self.mem_cb.currentData()))
+        ll.addWidget(self.proxy_cb)
+        ll.addStretch(1)
+        ll.addWidget(QLabel("Export CPU:"))
+        ll.addWidget(self.cpu_cb)
+        ll.addWidget(QLabel("FFmpeg memory:"))
+        ll.addWidget(self.mem_cb)
+        v.addWidget(lim_f)
 
         # Decision & Audit Log
         log_lbl = QLabel("Guardian Decision & Optimization Log (Background monitor stays active when closed):")
@@ -166,6 +204,19 @@ class SystemGuardianDialog(QDialog):
 
         GUARDIAN.snapshot_updated.connect(self.refresh)
         self.refresh(GUARDIAN._latest_snap or GUARDIAN.tick())
+
+    def _set_limit(self, key, val):
+        st = getattr(self.win, "settings", None)
+        if not isinstance(st, dict):
+            return
+        st[key] = val
+        apply_user_limits(st)
+        try:
+            from .ui import save_settings
+            save_settings(st)
+        except Exception:
+            pass
+        GUARDIAN._log_decision(GUARDIAN.protection_level, GUARDIAN.protection_level, "User setting", f"{key} = {val}")
 
     def _auto_optimize(self):
         msg = GUARDIAN.auto_optimize()
@@ -220,7 +271,9 @@ class SystemGuardianDialog(QDialog):
         df = s.get("disk_free_gb")
         self._vals["disk"].setText(f"{df:.2f} GB free ({s.get('disk_type', 'Disk')})" if df is not None else "Unavailable")
 
-        self._vals["profile"].setText(f"{s.get('profile', 'Balanced')} · {s.get('proxy_height', 480)}p proxy")
+        self._vals["tier"].setText(f"{s.get('tier', '—')} · {GUARDIAN.hw_summary}")
+        self._vals["profile"].setText(f"{s.get('profile', 'Balanced')} · " + (f"{s.get('proxy_height', 480)}p proxy" if s.get("proxy_enabled", True) else "proxies off")
+                                      + f" · target {s.get('app_budget_mb', 0)} MB")
         pb = s.get("playback") or {}
         self._vals["playback"].setText(f"{pb.get('fps', 0)} fps · dropped {pb.get('dropped_frames', 0)} · scale {int(pb.get('quality_scale', 1) * 100)}%")
         tk = s.get("tasks") or {}

@@ -9,39 +9,50 @@ setup_dll_dirs()
 
 
 _JOB = None
+_JOB_LIMIT_MB = 0
 
 
 def _tie_to_app(proc):
     """Windows: put an FFmpeg child in a job that closes with the app, so a crash, End task or a forced close
-    never leaves FFmpeg (a proxy or an export) running for an hour and slowing the PC down."""
-    global _JOB
+    never leaves FFmpeg (a proxy or an export) running and slowing the PC down. When the user sets an FFmpeg
+    memory limit (Performance settings, env MRC_FF_MEM_MB), the same job caps each FFmpeg process at it."""
+    global _JOB, _JOB_LIMIT_MB
     import ctypes
     from ctypes import wintypes
     k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+    class BASIC(ctypes.Structure):
+        _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+                    ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                    ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                    ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD),
+                    ("SchedulingClass", wintypes.DWORD)]
+
+    class IOC(ctypes.Structure):
+        _fields_ = [(n, ctypes.c_uint64) for n in ("r", "w", "o", "rb", "wb", "ob")]
+
+    class EXT(ctypes.Structure):
+        _fields_ = [("Basic", BASIC), ("Io", IOC), ("ProcessMemoryLimit", ctypes.c_size_t),
+                    ("JobMemoryLimit", ctypes.c_size_t), ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                    ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+    try:
+        lim = max(0, int(os.environ.get("MRC_FF_MEM_MB") or 0))
+    except ValueError:
+        lim = 0
     if _JOB is None:
         _JOB = 0
-
-        class BASIC(ctypes.Structure):
-            _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
-                        ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
-                        ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
-                        ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD),
-                        ("SchedulingClass", wintypes.DWORD)]
-
-        class IOC(ctypes.Structure):
-            _fields_ = [(n, ctypes.c_uint64) for n in ("r", "w", "o", "rb", "wb", "ob")]
-
-        class EXT(ctypes.Structure):
-            _fields_ = [("Basic", BASIC), ("Io", IOC), ("ProcessMemoryLimit", ctypes.c_size_t),
-                        ("JobMemoryLimit", ctypes.c_size_t), ("PeakProcessMemoryUsed", ctypes.c_size_t),
-                        ("PeakJobMemoryUsed", ctypes.c_size_t)]
         k32.CreateJobObjectW.restype = wintypes.HANDLE
         h = k32.CreateJobObjectW(None, None)
         if h:
-            info = EXT()
-            info.Basic.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-            if k32.SetInformationJobObject(wintypes.HANDLE(h), 9, ctypes.byref(info), ctypes.sizeof(info)):
-                _JOB = h
+            _JOB = h
+            _JOB_LIMIT_MB = -1
+    if _JOB and lim != _JOB_LIMIT_MB:
+        info = EXT()
+        info.Basic.LimitFlags = 0x2000 | (0x100 if lim else 0)  # KILL_ON_JOB_CLOSE | PROCESS_MEMORY
+        info.ProcessMemoryLimit = lim * 1024 * 1024
+        if k32.SetInformationJobObject(wintypes.HANDLE(_JOB), 9, ctypes.byref(info), ctypes.sizeof(info)):
+            _JOB_LIMIT_MB = lim
     if _JOB and getattr(proc, "_handle", None):
         k32.AssignProcessToJobObject(wintypes.HANDLE(_JOB), wintypes.HANDLE(int(proc._handle)))
 

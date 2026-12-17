@@ -1,4 +1,5 @@
 """Standalone background System Guardian service monitoring resources independently of any GUI window."""
+import os
 import platform
 import threading
 import time
@@ -7,7 +8,9 @@ from PySide6.QtCore import QObject, QTimer, Signal
 
 from .effects_cache import FX_CACHE
 from .media_proxy import PROXY_ENGINE
-from .perf_profiles import PROFILE_MODES, PROFILES, compute_protection_level, select_initial_profile
+from .paths import USERDATA
+from .perf_profiles import (PROFILE_MODES, PROFILES, classify_tier, compute_protection_level, select_initial_profile,
+                            tier_of_profile)
 from .playback_optimizer import PLAYBACK_OPT
 from .recovery_manager import RECOVERY
 from .resource_budget import BUDGET
@@ -37,30 +40,56 @@ class SystemGuardian(QObject):
         self._pending_streak = 0
         self._latest_snap = {}
         self._init_done = False
+        self.tier = "Mid-Range"
+        self.hw_summary = ""
+        self._log_path = os.path.join(USERDATA, "logs", "performance.log")
 
         self._timer = QTimer(self)
         self._timer.setInterval(2000)
         self._timer.timeout.connect(self.tick)
+
+    def _gpu_hint(self):
+        """(has_dedicated_gpu, vram_gb) from the cached export hardware scan; never runs a slow query here."""
+        try:
+            from .hardware_cache import load_cache
+            g = (load_cache().get("gpu") or {})
+            pri = g.get("primary") or {}
+            vram = float(pri.get("vram_gb") or 0.0)
+            return bool(pri.get("vendor") in ("nvidia", "amd") and vram >= 2.0), vram
+        except Exception:
+            return False, 0.0
+
+    def _pick_profile(self):
+        hw = self.monitor.static_hardware()
+        dgpu, vram = self._gpu_hint()
+        ram, thr = hw["ram_total_gb"], hw["cpu"]["threads"]
+        self.tier = classify_tier(ram, thr, dgpu, vram)[0]
+        self.hw_summary = "%.1f GB RAM, %s CPU threads%s" % (ram, thr, (", GPU %.0f GB VRAM" % vram) if vram else "")
+        self.profile = select_initial_profile(ram, thr, dgpu, self.mode_pref, vram)
+        PLAYBACK_OPT.lightweight = bool(self.profile.lightweight_fx)
+        return self.profile
 
     def start(self, mode_pref: str = "Auto", auto_protect: bool = True):
         self.mode_pref = mode_pref if mode_pref in PROFILE_MODES else "Auto"
         self.auto_protect = bool(auto_protect)
         if not self._init_done:
             self._init_done = True
-            hw = self.monitor.static_hardware()
-            self.profile = select_initial_profile(hw["ram_total_gb"], hw["cpu"]["threads"], True, self.mode_pref)
+            self._pick_profile()
+            self._log_decision("START", "NORMAL", "Detected %s: %s" % (self.tier, self.hw_summary),
+                               "Profile %s (mode %s): %dp proxies, %d background workers, app target %d MB"
+                               % (self.profile.name, self.mode_pref, self.profile.proxy_height,
+                                  self.profile.max_bg_workers, self.profile.app_budget_mb))
             BUDGET.apply_profile(self.profile, self.protection_level)
             PROXY_ENGINE.configure(target_height=self.profile.proxy_height)
             PLAYBACK_OPT.prefetch_count = self.profile.prefetch_frames
-            SCHEDULER.start(self.profile.max_bg_workers)
+            SCHEDULER.start(max(4, self.profile.max_bg_workers))  # threads are cheap; BUDGET.max_workers gates how many run
         if not self._timer.isActive():
             self._timer.start()
         QTimer.singleShot(150, self.tick)
 
     def set_mode_pref(self, mode_pref: str):
         self.mode_pref = mode_pref if mode_pref in PROFILE_MODES else "Auto"
-        hw = self.monitor.static_hardware()
-        self.profile = select_initial_profile(hw["ram_total_gb"], hw["cpu"]["threads"], True, self.mode_pref)
+        self._pick_profile()
         BUDGET.apply_profile(self.profile, self.protection_level)
         PROXY_ENGINE.configure(target_height=self.profile.proxy_height)
         PLAYBACK_OPT.prefetch_count = self.profile.prefetch_frames
@@ -92,7 +121,11 @@ class SystemGuardian(QObject):
         snap = self.monitor.sample()
         avail = float(snap.get("ram_avail_gb") or 0.0)
         tot = float(snap.get("ram_total_gb") or 8.0)
-        if avail < 2.2 or tot <= 10.0:
+        if tot <= 5.5:
+            self.set_mode_pref("Ultra Low")
+            BUDGET.trim_caches(0.35)
+            msg = f"Switched to Ultra Low profile ({self.profile.proxy_height}p proxies, smallest caches) for {tot:.0f}GB PC."
+        elif avail < 2.2 or tot <= 10.0:
             self.set_mode_pref("Low Memory")
             BUDGET.trim_caches(0.35)
             msg = f"Switched to Low Memory profile ({self.profile.proxy_height}p proxies, tight LRU caps) for {tot:.0f}GB PC."
@@ -108,7 +141,7 @@ class SystemGuardian(QObject):
 
     def tick(self):
         snap = self.monitor.sample()
-        raw_lvl, reasons = compute_protection_level(snap)
+        raw_lvl, reasons = compute_protection_level(snap, app_budget_mb=self.profile.app_budget_mb)
         now = time.monotonic()
 
         if self.auto_protect:
@@ -143,6 +176,8 @@ class SystemGuardian(QObject):
             "protection_level": self.protection_level,
             "protection_reasons": list(self.protection_reasons),
             "profile": self.profile.name,
+            "tier": self.tier,
+            "app_budget_mb": self.profile.app_budget_mb,
             "proxy_height": self.profile.proxy_height,
             "proxy_enabled": PROXY_ENGINE.enabled,
             "ai_paused": self.ai_inference_paused,
@@ -204,6 +239,18 @@ class SystemGuardian(QObject):
         })
         if len(self.decision_log) > 80:
             self.decision_log = self.decision_log[-80:]
+        self._write_log("%s %s -> %s | %s => %s" % (time.strftime("%Y-%m-%d %H:%M:%S"), old_l, new_l, reason, action))
+
+    def _write_log(self, line):
+        """Keep a small on-disk performance log (userdata/logs/performance.log, ~256 KB, one old copy)."""
+        try:
+            os.makedirs(os.path.dirname(self._log_path), exist_ok=True)
+            if os.path.isfile(self._log_path) and os.path.getsize(self._log_path) > 256 * 1024:
+                os.replace(self._log_path, self._log_path + ".1")
+            with open(self._log_path, "a", encoding="utf-8") as f:
+                f.write(line + "\n")
+        except OSError:
+            pass
 
     def diagnostic_report(self) -> str:
         s = self._latest_snap or self.tick()
@@ -211,7 +258,8 @@ class SystemGuardian(QObject):
             f"=== MrCaptions System Guardian Report ({time.strftime('%Y-%m-%d %H:%M:%S')}) ===",
             f"OS: {platform.platform()}",
             f"Protection Level: {s.get('protection_level')} ({'; '.join(s.get('protection_reasons') or [])})",
-            f"Profile: {s.get('profile')} (mode pref={self.mode_pref}, proxy={s.get('proxy_height')}p)",
+            f"PC tier: {self.tier} ({self.hw_summary})",
+            f"Profile: {s.get('profile')} (mode pref={self.mode_pref}, proxy={s.get('proxy_height')}p, proxies {'on' if s.get('proxy_enabled') else 'off'}, app target {s.get('app_budget_mb')} MB)",
             f"RAM: {s.get('ram_used_gb')}/{s.get('ram_total_gb')} GB used ({s.get('ram_avail_gb')} GB free, {s.get('ram_load_pct')}% load, slope {s.get('ram_slope_mb_min')} MB/min)",
             f"App Memory: WS={s.get('app_ws_mb')} MB | Private={s.get('app_private_mb')} MB",
             f"CPU: {s.get('cpu_model')} ({s.get('cpu_cores')} threads) @ {s.get('cpu_util_pct')}%",

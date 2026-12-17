@@ -360,8 +360,11 @@ class VideoView(_VideoViewBase):
             dpr = 1.0 if self.playing else self.devicePixelRatioF()
             lim = max(64, int(max(tr.width(), tr.height()) * dpr * (1.6 if self.zoom and self.zoom > 1.01 else 1.0)))
             if self.playing and pq != "full":
-                # Keep playback sharp (up to 1280px / 720p normal, 854px / 480p with heavy pixel FX)
-                lim = min(lim, 854 if has_fx else 1280)
+                # Keep playback sharp (up to 1280px / 720p normal, 854px / 480p with heavy pixel FX). Low-end
+                # profiles and memory pressure preview lighter (854px / 640px) so playback keeps its frame rate.
+                from .playback_optimizer import PLAYBACK_OPT as _PO
+                light = getattr(_PO, "lightweight", False) or _PO.quality_scale < 0.99
+                lim = min(lim, (640 if has_fx else 854) if light else (854 if has_fx else 1280))
             if max(frame.width(), frame.height()) > lim * 1.15:
                 k = (frame.cacheKey(), lim, self.playing)
                 if getattr(self, "_fit_cache", (None,))[0] != k:
