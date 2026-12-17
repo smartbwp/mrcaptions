@@ -850,7 +850,9 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         else:
             self.resize(1280, 760)
         # Low-end / CPU-only PC auto-optimization (only if user hasn't set custom prefs yet)
-        if not media.gpu_encoder() or (os.cpu_count() or 2) <= 4:
+        # (gpu_encoder() runs up to 3 test encodes, so only on the first start, before these keys exist)
+        if ("half" not in settings or "export_fast" not in settings) and \
+                ((os.cpu_count() or 2) <= 4 or not media.gpu_encoder()):
             settings.setdefault("half", True)
             settings.setdefault("export_fast", True)
         self.media_path = None
@@ -1251,7 +1253,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         hm.addAction("🌐  Manual download (saeedai.com)",
                      lambda: QDesktopServices.openUrl(QUrl("https://saeedai.com/free-auto-caption-generator/")))
         hm.addAction("📦  GitHub Releases",
-                     lambda: QDesktopServices.openUrl(QUrl("https://github.com/%s/releases" % GITHUB_REPO)))
+                     lambda: QDesktopServices.openUrl(QUrl("https://github.com/%s/releases" % __import__("acs").GITHUB_REPO)))
         hm.addSeparator()
         hm.addAction("▶  Saeed Bwp (YouTube Channel)", lambda: QDesktopServices.openUrl(QUrl(CHANNEL_URL)))
         hm.addAction("ℹ  About " + APP_NAME, self.show_about_dialog)
@@ -2272,9 +2274,6 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
             self.rec = A.Recorder(out, mic=mic.currentData() or None, hw=media.gpu_encoder())
         except Exception as e:
             QMessageBox.warning(self, tr("app"), str(e))
-            return
-        if kind == "v" and not info.get("has_video"):
-            QMessageBox.information(self, tr("app"), tr("no_video") if tr("no_video") != "no_video" else "Main track clip must be replaced with a video file.")
             return
         self.rec_bar = RecordBar(self.stop_recording)
         self.rec_bar.show()
@@ -7954,6 +7953,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         paths = [p for p in paths if p and os.path.isfile(p)]
         if not paths:
             return
+        media.probe_many(paths)  # fills the probe cache in parallel; the loop below then reads it instantly
         if not self.clips and not self.aclips and row in ("auto", "v", "end"):
             first_v = next((p for p in paths if not Q.is_image(p) and media.probe(p).get("has_video")), None)
             if first_v is not None:

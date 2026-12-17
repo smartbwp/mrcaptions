@@ -36,8 +36,8 @@ def get_system_profile(output_path=None, run_benchmark=False, force_rescan=False
     global _MEM_PROFILE
     with _LOCK:
         if _MEM_PROFILE is not None and not force_rescan and not (run_benchmark and not _MEM_PROFILE.get("benchmarks")):
-            if output_path:
-                _MEM_PROFILE["hardware"]["storage"] = HD.storage_info(output_path)
+            if output_path:  # quick: no PowerShell disk query while the Export window is open
+                _MEM_PROFILE["hardware"]["storage"] = HD.storage_info(output_path, quick=True)
             return _MEM_PROFILE
 
         cached_disk = HC.load_cache()

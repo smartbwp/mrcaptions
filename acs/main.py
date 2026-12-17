@@ -380,7 +380,12 @@ def main():
     try:
         import threading
         from . import adaptive_export_manager as AEM
-        threading.Thread(target=lambda: AEM.get_system_profile(run_benchmark=False), daemon=True).start()
+        from . import media as _M
+
+        def _warm():  # GPU encoder tests + FFmpeg scan off the UI thread, so Export opens at once later
+            AEM.get_system_profile(run_benchmark=False)
+            _M.gpu_encoders()
+        threading.Thread(target=_warm, daemon=True).start()
     except Exception:
         pass
     try:

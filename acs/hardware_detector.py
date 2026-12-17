@@ -41,7 +41,7 @@ def _win_mem():
         return 0.0, 0.0, 0
 
 
-def _cpu_details():
+def _cpu_details(quick=False):
     model = platform.processor() or "Unknown CPU"
     phys_cores = None
     logical = os.cpu_count() or 2
@@ -72,7 +72,7 @@ def _cpu_details():
                     isa.append(name)
         except Exception:
             pass
-        out = _run(["powershell", "-NoProfile", "-Command",
+        out = "" if quick else _run(["powershell", "-NoProfile", "-Command",
                     "(Get-CimInstance Win32_Processor | Select-Object -First 1 -Property NumberOfCores,NumberOfLogicalProcessors | ConvertTo-Json -Compress)"], timeout=4)
         if out.startswith("{"):
             try:
@@ -94,7 +94,7 @@ def _cpu_details():
 _DRIVE_TYPE_CACHE = {}
 
 
-def storage_info(path=None):
+def storage_info(path=None, quick=False):
     """Detect free disk space and likely drive media type (SSD/NVMe/HDD/Unknown) for target path."""
     target = os.path.abspath(path or os.getcwd())
     while target and not os.path.exists(target):
@@ -112,7 +112,7 @@ def storage_info(path=None):
         pass
     drive = os.path.splitdrive(target)[0].rstrip(":")
     media_type = _DRIVE_TYPE_CACHE.get(drive, "Unknown")
-    if os.name == "nt" and drive and drive not in _DRIVE_TYPE_CACHE:
+    if os.name == "nt" and drive and drive not in _DRIVE_TYPE_CACHE and not quick:
         ps = (
             f"$p = Get-Partition -DriveLetter '{drive}' -ErrorAction SilentlyContinue; "
             f"if ($p) {{ $d = Get-PhysicalDisk -DeviceNumber $p.DiskNumber -ErrorAction SilentlyContinue; "
@@ -133,11 +133,12 @@ def storage_info(path=None):
     return {"path": target, "drive": drive or "/", "type": media_type, "free_gb": free_gb, "total_gb": total_gb}
 
 
-def detect_hardware(output_path=None):
-    """Gather comprehensive CPU, RAM, OS, and storage specs synchronously (fast enough for startup worker)."""
-    cpu = _cpu_details()
+def detect_hardware(output_path=None, quick=False):
+    """Gather CPU, RAM, OS, and storage specs. quick=True skips the PowerShell queries (each one can take
+    1-4 s on an old PC), so it is safe to call from the UI thread."""
+    cpu = _cpu_details(quick)
     total_ram, avail_ram, load_pct = _win_mem()
-    stor = storage_info(output_path)
+    stor = storage_info(output_path, quick)
     low_end = (cpu["threads"] <= 4 and total_ram < 8.5) or total_ram < 6.0 or avail_ram < 1.8
     return {
         "os": platform.system(),

@@ -1,6 +1,7 @@
 """Asynchronous Media Proxy Engine keeping original media intact & restricted to final export."""
 import hashlib
 import os
+import subprocess
 import threading
 
 from . import media as M
@@ -8,6 +9,18 @@ from .paths import TEMP, tool
 from .task_scheduler import P_PROXY, SCHEDULER
 
 PROXY_DIR = os.path.join(TEMP, "proxies")
+
+
+def _bg_threads():
+    """A proxy is background work: on a 4-thread PC give it 1 thread, never more than 4."""
+    return max(1, min(4, (os.cpu_count() or 2) // 4))
+
+
+def _run_background(cmd):
+    """Run FFmpeg at idle priority so preview playback and the UI always win the CPU."""
+    if os.name == "nt":
+        return subprocess.run(cmd, capture_output=True, creationflags=M.NOWIN | 0x00000040)  # IDLE_PRIORITY_CLASS
+    return subprocess.run(cmd, capture_output=True, preexec_fn=lambda: os.nice(15))
 
 
 class MediaProxyEngine:
@@ -83,15 +96,16 @@ class MediaProxyEngine:
             tmp_p = out_p[:-4] + ".part.mp4"
             # Preserve exact source timestamps / audio layout while fast-decoding intra-friendly proxy
             cmd = [
-                tool("ffmpeg"), "-nostdin", "-y", "-v", "error",
+                tool("ffmpeg"), "-nostdin", "-y", "-v", "error", "-threads", str(_bg_threads()),
                 "-i", src_path,
                 "-vf", f"scale=-2:{th}",
                 "-c:v", "libx264", "-preset", "ultrafast", "-crf", "26", "-g", "15", "-pix_fmt", "yuv420p",
+                "-threads", str(_bg_threads()),
                 "-c:a", "aac", "-b:a", "96k",
                 "-movflags", "+faststart", "-f", "mp4",
                 tmp_p,
             ]
-            r = M.run(cmd)
+            r = _run_background(cmd)
             if cancel.is_set():
                 try:
                     os.remove(tmp_p)
