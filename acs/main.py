@@ -6,6 +6,29 @@ import sys
 from .paths import DATA, FONTS, ROOT, setup_dll_dirs
 
 setup_dll_dirs()
+
+
+def _hide_child_consoles():
+    """Windows: every console program started from the app (ffmpeg, PowerShell, nvidia-smi, and the `cmd /c ver`
+    that Python's platform module runs when WMI is slow) gets no console window, so no small black windows
+    flash up while the app runs. A call that asks for its own console or a detached process keeps it."""
+    if os.name != "nt":
+        return
+    import subprocess
+    if getattr(subprocess.Popen, "_mrc_nowin", False):
+        return
+    orig = subprocess.Popen.__init__
+
+    def init(self, *a, **kw):
+        cf = int(kw.get("creationflags") or 0)
+        if not cf & (0x00000010 | 0x00000008):  # CREATE_NEW_CONSOLE / DETACHED_PROCESS
+            kw["creationflags"] = cf | 0x08000000  # CREATE_NO_WINDOW
+        orig(self, *a, **kw)
+    subprocess.Popen.__init__ = init
+    subprocess.Popen._mrc_nowin = True
+
+
+_hide_child_consoles()
 os.environ.setdefault("QT_MEDIA_BACKEND", "ffmpeg")
 os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
 

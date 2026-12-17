@@ -834,6 +834,8 @@ def build_graph(clips, aclips, W, H, fps, bg="#000000", first_input=0, fast=Fals
                 post.append("zoompan=z='%s':d=1:s=%dx%d:fps=%.3f:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
                             % (z, W, H, fps))
             from . import motion as M, fx as FX
+            if M.main_moving(c):  # camera moves / angles / Ken Burns keyframes on the main track
+                post.extend(M.main_filters(c, d, W, H, fps))
             af = M.adj_filter(c)
             if af:
                 post.append(af)

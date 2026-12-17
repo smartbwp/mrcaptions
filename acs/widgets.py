@@ -113,6 +113,7 @@ class VideoView(_VideoViewBase):
         self.setLayoutDirection(Qt.LeftToRight)
         self.fit = "fit"       # fit / blur / fill (Shorts canvas)
         self.zoom = 1.0        # clip zoom (Ken Burns) at this moment
+        self.mtf = None        # main-track clip position / scale / rotation now (camera moves, angles), or None
         self.flash = None      # (colour, opacity) of a clip's start transition
         self.xf = None         # (transition id, progress, last picture of the clip before, its zoom)
         self.vlayers = []      # (picture, motion state) of the video tracks above the main track, bottom first
@@ -388,7 +389,7 @@ class VideoView(_VideoViewBase):
             self._adj_cache = (key, M.adjust_image(frame, c))
         return self._adj_cache[1]
 
-    def _draw_pic(self, p, tr, frame, zoom, use_bgrm):
+    def _draw_pic(self, p, tr, frame, zoom, use_bgrm, mt=None):
         """The picture (fit / blur / fill, zoom, removed background) into rect tr."""
         if getattr(self, "checkerboard", False) and not getattr(self, "_suppress_guides", False):
             p.save()
@@ -424,6 +425,11 @@ class VideoView(_VideoViewBase):
             p.fillRect(tr, QColor(0, 0, 0, 40))
         k *= zoom
         fr = QRectF(tr.center().x() - fw * k / 2, tr.center().y() - fh * k / 2, fw * k, fh * k)
+        if mt:  # the clip's own camera move / angle, as the export draws it
+            p.translate(tr.center().x() + mt["x"] * tr.width(), tr.center().y() + mt["y"] * tr.height())
+            p.rotate(mt["r"])
+            p.scale(mt["s"], mt["s"])
+            p.translate(-tr.center().x(), -tr.center().y())
         if use_bgrm and self.bgrm is not None and self.fg is not None:
             fill = self.bgrm.get("fill") or "color"
             if fill == "blur":
@@ -519,7 +525,7 @@ class VideoView(_VideoViewBase):
                 v1_pic = self._adjusted(self.frame, has_fx=True)
                 if v1_fx:
                     v1_pic = self._apply_fx_preview(v1_pic, v1_fx)
-                self._draw_pic(qp, QRectF(0, 0, iw, ih), v1_pic, self.zoom, not self.playing)
+                self._draw_pic(qp, QRectF(0, 0, iw, ih), v1_pic, self.zoom, not self.playing, self.mtf)
             else:
                 qp.fillRect(0, 0, iw, ih, QColor("#000000"))
             if draw_at_v1:
@@ -578,7 +584,7 @@ class VideoView(_VideoViewBase):
                 iw, ih = max(2, int(tr.width())), max(2, int(tr.height()))
                 cur = QImage(iw, ih, QImage.Format_RGB32)
                 q = QPainter(cur)
-                self._draw_pic(q, QRectF(0, 0, iw, ih), self._adjusted(cur_src), self.zoom, True)
+                self._draw_pic(q, QRectF(0, 0, iw, ih), self._adjusted(cur_src), self.zoom, True, self.mtf)
                 q.end()
                 pv = QImage(iw, ih, QImage.Format_RGB32)
                 q = QPainter(pv)
@@ -598,7 +604,7 @@ class VideoView(_VideoViewBase):
                 pic = self._adjusted(self.frame, has_fx=bool(v1_active_px))
                 if v1_active_px:
                     pic = self._apply_fx_preview(pic, v1_active_px)
-                self._draw_pic(p, tr, pic, self.zoom, not self.playing)
+                self._draw_pic(p, tr, pic, self.zoom, not self.playing, self.mtf)
                 if self.flash and self.flash[0]:
                     c = QColor(self.flash[0])
                     c.setAlphaF(max(0.0, min(1.0, self.flash[1])))

@@ -11359,6 +11359,8 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
                 c = self.clips[ci]
                 local = t - Q.starts(self.clips)[ci]
                 self.view.zoom = Q.zoom_at(c, local)
+                from . import motion as _Mm
+                self.view.mtf = _Mm.main_state(c, local)
                 self.view.adj_clip = c
                 self.view.adj_src_t = Q.to_src(c, local)
                 self.view.flash = Q.trans_at(c, local)
@@ -11384,6 +11386,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
                     self._clip_frame_at(self.clips[ci + 1], self.clips[ci + 1]["in"], wait=False)
             else:
                 self.view.zoom = 1.0
+                self.view.mtf = None
                 self.view.adj_clip = None
                 self.view.adj_src_t = 0.0
                 self.view.flash = None

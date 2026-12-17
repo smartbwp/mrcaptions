@@ -322,6 +322,8 @@ def apply_camera_movement(
         fx = round(fx + float(ang["x"]), 4)
         fy = round(fy + float(ang["y"]), 4)
     base_r = float(ang["rot"]) if ang else 0.0
+    ax = float(ang["x"]) if ang else 0.0  # the angle's own framing: moves start / end on it, not on the centre
+    ay = float(ang["y"]) if ang else 0.0
 
     # Helper to build [t, val, ease] keyframe list
     def _k(pairs, e=ease):
@@ -344,32 +346,32 @@ def apply_camera_movement(
     elif mid in ("zoom_in", "push_in", "dolly_in"):
         z = z_sm if mid == "zoom_in" else z_md
         kf["s"] = _k([(0.0, base_s), (d, base_s * (1.0 + z))])
-        kf["x"] = _k([(0.0, 0.0), (d, fx)])
-        kf["y"] = _k([(0.0, 0.0), (d, fy)])
+        kf["x"] = _k([(0.0, ax), (d, fx)])
+        kf["y"] = _k([(0.0, ay), (d, fy)])
     elif mid in ("zoom_out", "pull_out", "dolly_out", "slow_pull_back"):
         z = z_sm if mid == "zoom_out" else z_md
         kf["s"] = _k([(0.0, base_s * (1.0 + z)), (d, base_s)])
-        kf["x"] = _k([(0.0, fx), (d, 0.0)])
-        kf["y"] = _k([(0.0, fy), (d, 0.0)])
+        kf["x"] = _k([(0.0, fx), (d, ax)])
+        kf["y"] = _k([(0.0, fy), (d, ay)])
     elif mid in ("pan_left", "truck_left"):
         s0 = max(base_s, 1.0 + pan_md * 2.2)
         kf["s"] = _k([(0.0, s0), (d, s0)])
-        kf["x"] = _k([(0.0, pan_md * sgn), (d, -pan_md * sgn)])
+        kf["x"] = _k([(0.0, ax + pan_md * sgn), (d, ax - pan_md * sgn)])
         kf["y"] = _k([(0.0, fy), (d, fy)])
     elif mid in ("pan_right", "truck_right"):
         s0 = max(base_s, 1.0 + pan_md * 2.2)
         kf["s"] = _k([(0.0, s0), (d, s0)])
-        kf["x"] = _k([(0.0, -pan_md * sgn), (d, pan_md * sgn)])
+        kf["x"] = _k([(0.0, ax - pan_md * sgn), (d, ax + pan_md * sgn)])
         kf["y"] = _k([(0.0, fy), (d, fy)])
     elif mid in ("tilt_up", "pedestal_up", "crane_up"):
         s0 = max(base_s, 1.0 + pan_md * 2.3)
         kf["s"] = _k([(0.0, s0), (d, s0 * (1.0 + (0.06 * amp if mid == "crane_up" else 0.0)))])
-        kf["y"] = _k([(0.0, pan_md * sgn), (d, -pan_md * sgn)])
+        kf["y"] = _k([(0.0, ay + pan_md * sgn), (d, ay - pan_md * sgn)])
         kf["x"] = _k([(0.0, fx), (d, fx)])
     elif mid in ("tilt_down", "pedestal_down", "crane_down"):
         s0 = max(base_s, 1.0 + pan_md * 2.3)
         kf["s"] = _k([(0.0, s0 * (1.0 + (0.06 * amp if mid == "crane_down" else 0.0))), (d, s0)])
-        kf["y"] = _k([(0.0, -pan_md * sgn), (d, pan_md * sgn)])
+        kf["y"] = _k([(0.0, ay - pan_md * sgn), (d, ay + pan_md * sgn)])
         kf["x"] = _k([(0.0, fx), (d, fx)])
     elif mid == "diagonal_pan":
         s0 = max(base_s, 1.0 + pan_md * 2.5)
@@ -392,25 +394,27 @@ def apply_camera_movement(
     elif mid in ("slow_suspense_zoom", "dramatic_push_in"):
         z = z_md if mid == "slow_suspense_zoom" else z_lg
         kf["s"] = _k([(0.0, base_s), (d * 0.7, base_s * (1.0 + z * 0.55)), (d, base_s * (1.0 + z))], ease)
-        kf["x"] = _k([(0.0, 0.0), (d, fx)], ease)
-        kf["y"] = _k([(0.0, 0.0), (d, fy)], ease)
+        kf["x"] = _k([(0.0, ax), (d, fx)], ease)
+        kf["y"] = _k([(0.0, ay), (d, fy)], ease)
     elif mid in ("crash_zoom", "snap_zoom", "rapid_push_in", "impact_zoom"):
         hit_t = min(0.28, d * 0.22)
         z = z_lg if mid in ("crash_zoom", "impact_zoom") else z_md
         kf["s"] = _k([(0.0, base_s), (hit_t, base_s * (1.0 + z)), (d, base_s * (1.0 + z * 1.12))], "snap")
-        kf["x"] = _k([(0.0, 0.0), (hit_t, fx), (d, fx)], "snap")
-        kf["y"] = _k([(0.0, 0.0), (hit_t, fy), (d, fy)], "snap")
+        kf["x"] = _k([(0.0, ax), (hit_t, fx), (d, fx)], "snap")
+        kf["y"] = _k([(0.0, ay), (hit_t, fy), (d, fy)], "snap")
         if mid == "impact_zoom":
             kf["r"] = _k([(0.0, base_r), (hit_t * 0.6, base_r + 2.8 * sgn), (hit_t * 1.4, base_r - 1.2 * sgn), (d, base_r)], "snap")
     elif mid in ("rapid_pull_out", "reveal_shot", "focus_reveal"):
         hit_t = min(0.35, d * 0.28) if mid == "rapid_pull_out" else d
         z = z_lg if mid == "rapid_pull_out" else z_md
         kf["s"] = _k([(0.0, base_s * (1.0 + z)), (hit_t, base_s * 1.02), (d, base_s)], ease)
-        kf["x"] = _k([(0.0, fx), (d, 0.0)], ease)
-        kf["y"] = _k([(0.0, fy), (d, 0.0)], ease)
+        kf["x"] = _k([(0.0, fx), (d, ax)], ease)
+        kf["y"] = _k([(0.0, fy), (d, ay)], ease)
     elif mid == "dutch_angle":
-        kf["s"] = _k([(0.0, max(base_s, 1.14)), (d, max(base_s, 1.22))], "io")
-        kf["r"] = _k([(0.0, -5.5 * amp * sgn), (d, -8.0 * amp * sgn)], "io")
+        kf["s"] = _k([(0.0, max(base_s, 1.14)), (d, max(base_s * 1.05, 1.22))], "io")
+        kf["r"] = _k([(0.0, base_r - 5.5 * amp * sgn), (d, base_r - 8.0 * amp * sgn)], "io")
+        kf["x"] = _k([(0.0, fx), (d, fx)], "io")
+        kf["y"] = _k([(0.0, fy), (d, fy)], "io")
     elif mid in ("handheld_shake", "dynamic_shake"):
         steps = 8 if mid == "handheld_shake" else 14
         sh = 0.012 * amp if mid == "handheld_shake" else 0.028 * amp
@@ -448,10 +452,15 @@ def apply_camera_movement(
         kf["y"] = _k([(0.0, 0.14 * amp * sgn), (wt, fy), (d, fy - 0.02 * amp * sgn)], "snap")
     elif mid == "speed_ramp_cam":
         kf["s"] = _k([(0.0, base_s), (d * 0.28, base_s * (1.0 + z_md)), (d * 0.70, base_s * (1.0 + z_md * 1.15)), (d, base_s * 1.04)], "dramatic")
-        kf["x"] = _k([(0.0, 0.0), (d * 0.5, fx), (d, 0.0)], "dramatic")
+        kf["x"] = _k([(0.0, ax), (d * 0.5, fx), (d, ax)], "dramatic")
 
     if base_r and "r" not in kf:
         kf["r"] = _k([(0.0, base_r), (d, base_r)], "lin")
+    if ang:  # a move that leaves x or y alone still keeps the angle's framing
+        if "x" not in kf and abs(ax) > 1e-6:
+            kf["x"] = _k([(0.0, ax), (d, ax)], "lin")
+        if "y" not in kf and abs(ay) > 1e-6:
+            kf["y"] = _k([(0.0, ay), (d, ay)], "lin")
 
     clip["kf"] = kf
     clip["ken_burns"] = True
