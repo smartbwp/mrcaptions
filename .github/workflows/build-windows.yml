@@ -38,10 +38,10 @@ jobs:
           "version=$v" >> $env:GITHUB_OUTPUT
           Write-Host "Building MrCaptions $v"
 
-      - name: Speech models that ship with the installer (tiny, small)
+      - name: Speech model that ships with the installer (tiny; the others download from the app)
         shell: pwsh
         run: |
-          .venv\Scripts\python.exe -c "from acs import engine; [engine.download_model(m) for m in ('tiny', 'small')]"
+          .venv\Scripts\python.exe -c "from acs import engine; engine.download_model('tiny')"
 
       - name: FFmpeg (GPL build; gyan.dev, or BtbN on GitHub if that site is busy)
         shell: pwsh
@@ -66,7 +66,7 @@ jobs:
         run: |
           powershell -ExecutionPolicy Bypass -File build.ps1
           if ($LASTEXITCODE) { throw "build failed" }
-          foreach ($m in "tiny", "small") { Copy-Item "models\$m" "dist\MrCaptions\models\$m" -Recurse -Force }
+          Copy-Item models\tiny dist\MrCaptions\models\tiny -Recurse -Force
 
       - name: Installer (Inno Setup)
         shell: pwsh
@@ -75,7 +75,8 @@ jobs:
           "installed by MrCaptions-Setup" | Set-Content installed.txt -Encoding utf8
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q "/DAppVer=${{ steps.ver.outputs.version }}" installer.iss
           if ($LASTEXITCODE) { throw "installer failed" }
-          Get-ChildItem release
+          Get-ChildItem release | Format-Table Name, @{n="MB";e={[math]::Round($_.Length/1MB)}}
+          Get-ChildItem dist\MrCaptions -Recurse | Measure-Object Length -Sum | ForEach-Object { "App folder: {0:N0} MB" -f ($_.Sum/1MB) }
 
       - uses: actions/upload-artifact@v4
         with:

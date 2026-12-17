@@ -38,7 +38,7 @@ Source: "dist\MrCaptions\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "dist\MrCaptions\LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "dist\MrCaptions\_internal\*"; DestDir: "{app}\_internal"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "installed.txt"; DestDir: "{app}"; Flags: ignoreversion
-; the two small speech models come with the app, so captions work at once (no download)
+; the tiny speech model comes with the app, so captions work at once (small is added when it is in dist)
 Source: "dist\MrCaptions\models\tiny\*"; DestDir: "{app}\models\tiny"; Flags: ignoreversion recursesubdirs skipifsourcedoesntexist
 Source: "dist\MrCaptions\models\small\*"; DestDir: "{app}\models\small"; Flags: ignoreversion recursesubdirs skipifsourcedoesntexist
 
