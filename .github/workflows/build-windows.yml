@@ -1,0 +1,66 @@
+# Builds the Windows installer (MrCaptions-Setup-<version>.exe) on GitHub's own Windows PC.
+# The result is a download on the run's page (Artifacts). It publishes nothing by itself.
+name: Build Windows installer
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [fix/performance-and-bugs]
+    paths-ignore: ["**.md", "tests/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Python packages
+        shell: pwsh
+        run: |
+          python -m venv .venv
+          .venv\Scripts\python.exe -m pip install --upgrade pip
+          # onnxruntime: background removal and the offline voice need it
+          .venv\Scripts\python.exe -m pip install -r requirements.txt pyinstaller onnxruntime
+
+      - name: Version
+        id: ver
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path acs\__init__.py -Pattern '__version__ = "([^"]+)"').Matches[0].Groups[1].Value
+          "version=$v" >> $env:GITHUB_OUTPUT
+          Write-Host "Building MrCaptions $v"
+
+      - name: Speech models that ship with the installer (tiny, small)
+        shell: pwsh
+        run: |
+          .venv\Scripts\python.exe -c "from acs import engine; [engine.download_model(m) for m in ('tiny', 'small')]"
+
+      - name: Build the app (PyInstaller + FFmpeg)
+        shell: pwsh
+        run: |
+          powershell -ExecutionPolicy Bypass -File build.ps1
+          if ($LASTEXITCODE) { throw "build failed" }
+          foreach ($m in "tiny", "small") { Copy-Item "models\$m" "dist\MrCaptions\models\$m" -Recurse -Force }
+
+      - name: Installer (Inno Setup)
+        shell: pwsh
+        run: |
+          choco install innosetup --no-progress -y
+          "installed by MrCaptions-Setup" | Set-Content installed.txt -Encoding utf8
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q "/DAppVer=${{ steps.ver.outputs.version }}" installer.iss
+          if ($LASTEXITCODE) { throw "installer failed" }
+          Get-ChildItem release
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MrCaptions-Setup-${{ steps.ver.outputs.version }}
+          path: release/MrCaptions-Setup-*.exe
+          retention-days: 30
