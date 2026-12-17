@@ -43,6 +43,24 @@ jobs:
         run: |
           .venv\Scripts\python.exe -c "from acs import engine; [engine.download_model(m) for m in ('tiny', 'small')]"
 
+      - name: FFmpeg (GPL build; gyan.dev, or BtbN on GitHub if that site is busy)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force bin, temp | Out-Null
+          $urls = @("https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip",
+                    "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip",
+                    "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip")
+          $ok = $false
+          foreach ($u in $urls) {
+            try { Invoke-WebRequest $u -OutFile temp\ffmpeg.zip; $ok = $true; Write-Host "FFmpeg from $u"; break }
+            catch { Write-Host "Could not download $u : $_"; Start-Sleep 15 }
+          }
+          if (-not $ok) { throw "FFmpeg download failed" }
+          Expand-Archive temp\ffmpeg.zip temp\ffmpeg_x -Force
+          Get-ChildItem temp\ffmpeg_x -Recurse -Include ffmpeg.exe, ffprobe.exe | Copy-Item -Destination bin -Force
+          Remove-Item temp\ffmpeg.zip, temp\ffmpeg_x -Recurse -Force
+          bin\ffmpeg.exe -hide_banner -version | Select-Object -First 1
+
       - name: Build the app (PyInstaller + FFmpeg)
         shell: pwsh
         run: |
