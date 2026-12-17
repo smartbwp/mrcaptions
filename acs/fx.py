@@ -832,6 +832,13 @@ def apply_export_fx(base_args, base_fc, vin, next_idx, fx_items, W, H, fps, tota
         fxW, fxH = int(W), int(H)
     frame_bytes = fxW * fxH * 4
     fx_workers = min(8, max(2, os.cpu_count() or 4))
+    # When one effect span covers the whole video (documentary looks do), the decode pass below already
+    # runs the full graph. Keep its audio too and let the final pass start from the finished span, instead
+    # of decoding and compositing every source a second time only to hide it under the overlay.
+    half = 0.5 / max(1.0, float(fps))
+    full_cover = (len(merged) == 1 and merged[0][0] <= half and merged[0][1] >= float(total) - half
+                  and "[aseq]" in base_fc)
+    full_wav = os.path.join(work, "fx_full_audio.wav")
 
     for si, (a, b) in enumerate(merged):
         if cancel is not None and cancel.is_set():
@@ -841,13 +848,16 @@ def apply_export_fx(base_args, base_fc, vin, next_idx, fx_items, W, H, fps, tota
         dec_fc = base_fc + ";[%s]trim=start=%.6f:end=%.6f,setpts=PTS-STARTPTS,fps=%.4f,scale=%d:%d:flags=bilinear,format=bgra[fxdec]" % (
             vin, a, b, fps, fxW, fxH
         )
-        if "[aseq]" in base_fc:
+        audio_out = []
+        if full_cover:
+            audio_out = ["-map", "[aseq]", "-t", "%.6f" % float(total), "-c:a", "pcm_s16le", full_wav]
+        elif "[aseq]" in base_fc:
             dec_fc += ";[aseq]anullsink"
         dec_cmd = M.safe_ffmpeg_cmd(
             [tool("ffmpeg"), "-nostdin", "-y", "-v", "error"]
             + list(base_args)
             + ["-filter_complex", dec_fc, "-map", "[fxdec]", "-t", "%.6f" % max(0.05, b - a),
-               "-f", "rawvideo", "-pix_fmt", "bgra", "-"],
+               "-f", "rawvideo", "-pix_fmt", "bgra", "-"] + audio_out,
             work,
             "fx_dec_%03d.txt" % si,
         )
@@ -964,8 +974,13 @@ def apply_export_fx(base_args, base_fc, vin, next_idx, fx_items, W, H, fps, tota
         if not span_ok:
             raise RuntimeError("FX span render failed: " + last_err[-400:])
 
-        out_args += ["-i", span_mp4]
         up_scale = (",scale=%d:%d:flags=lanczos" % (int(W), int(H))) if (fxW, fxH) != (int(W), int(H)) else ""
+        if full_cover and os.path.isfile(full_wav) and os.path.getsize(full_wav) > 44:
+            # Same pixels the overlay would show for every frame, without the second full composite.
+            fc = ("[0:v]setpts=PTS-STARTPTS%s,tpad=stop_mode=clone:stop_duration=1,format=yuv420p[fxfull]"
+                  ";[1:a]anull[aseq]" % up_scale)
+            return ["-i", span_mp4, "-i", full_wav], fc, "fxfull", 2
+        out_args += ["-i", span_mp4]
         out_fc += (
             ";[%d:v]setpts=PTS-STARTPTS+%.6f/TB%s,format=yuv420p[fxs%d]"
             ";[%s][fxs%d]overlay=0:0:eof_action=pass:enable='between(t,%.6f,%.6f)',format=yuv420p[fxm%d]"
