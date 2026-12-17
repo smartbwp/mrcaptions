@@ -356,15 +356,23 @@ def capture_exception(exc_type, exc_value, exc_tb, context="unhandled", extra=No
         return False
 
 
-def capture_error(context, message, extra=None):
-    """Report a handled application error (e.g. export failed, voice failed) to PostHog Error Tracking."""
+def capture_error(context, message, extra=None, exc=None):
+    """Report a handled application error (e.g. export failed, voice failed) to PostHog Error Tracking.
+
+    exc: optional (type, value, traceback) of the worker exception, so the real stack is sent."""
     msg = str(message or "")[:500]
     if not msg or "cancel" in msg.lower():
         return False
     try:
         etype = "AppError:%s" % context
-        stack = traceback.extract_stack()[:-1]  # where the error was reported (the worker's own trace is in msg)
-        props = _exception_event(etype, msg, _frames(stack), context, True, msg[-3000:], extra)
+        tb_str = msg[-3000:]
+        if exc and exc[2] is not None:
+            frames = _frames(traceback.extract_tb(exc[2]))
+            tb_str = "".join(traceback.format_exception(*exc))[-3000:]
+            etype = "%s:%s" % (etype, getattr(exc[0], "__name__", "Error"))
+        else:
+            frames = _frames(traceback.extract_stack()[:-1])  # where the error was reported
+        props = _exception_event(etype, msg, frames, context, True, tb_str, extra)
         return capture("$exception", props, sync=False) if props else False
     except Exception:
         return False

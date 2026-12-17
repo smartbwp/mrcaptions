@@ -4,6 +4,7 @@ import copy
 import json
 import os
 import subprocess
+import sys
 import threading
 import time
 import traceback
@@ -741,7 +742,8 @@ def run_bg(fn, bridge):
             bridge.done.emit(fn())
         except Exception as e:  # report every error to the UI
             traceback.print_exc()
-            bridge.failed.emit(str(e))
+            bridge.exc = sys.exc_info()  # kept so a failure report can carry the real stack
+            bridge.failed.emit(str(e) or type(e).__name__)
     th = threading.Thread(target=wrap, daemon=True)
     th.start()
     return th
@@ -14485,7 +14487,7 @@ class ExportDialog(QDialog):
             self.msg.setText("✖ " + (m or "Export failed")[-400:])
             try:
                 from . import telemetry as _tel
-                _tel.capture_error("export", m)
+                _tel.capture_error("export", m, exc=getattr(getattr(self, "_br", None), "exc", None))
             except Exception:
                 pass
 

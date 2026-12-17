@@ -592,7 +592,8 @@ def adj(c):
     """The clip's colour settings: its look's values, then its own sliders on top."""
     a = c.get("adj") or {}
     out = dict(ADJ_DEF)
-    out.update(LOOK_BY_ID.get(a.get("look") or "none", {}))
+    lk = a.get("look") or "none"
+    out.update(LOOK_BY_ID.get(lk if isinstance(lk, str) else "none", {}))
     for k in ADJ_DEF:
         if k in a:
             out[k] = a[k]
