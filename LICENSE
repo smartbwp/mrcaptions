@@ -1,0 +1,73 @@
+MrCaptions Source-Available & Brand Protection License
+======================================================
+
+Copyright (c) 2026 Saeed Bwp (https://www.youtube.com/@SaeedBwp)
+Official Repository: https://github.com/smartbwp/mrcaptions
+All Rights Reserved.
+
+1. OWNERSHIP & PROTECTED BRANDING
+---------------------------------
+The software "MrCaptions", including its source code, name ("MrCaptions"),
+logo, icons, visual branding, author credits, and "About Us" information,
+are the exclusive intellectual property of Saeed Bwp.
+
+No person or organization may change, remove, hide, obscure, or replace the
+name, logo, branding, credits, or "About Us" section of MrCaptions under any
+circumstances.
+
+2. PERMITTED USES (GITHUB CONTRIBUTIONS ONLY)
+---------------------------------------------
+Subject to the terms of this License, Saeed Bwp grants you a limited,
+non-exclusive, revocable license to:
+
+  (a) View, read, and study the source code on the official GitHub repository
+      (https://github.com/smartbwp/mrcaptions).
+  (b) Fork the repository on GitHub and run the source code locally SOLELY
+      for the purpose of developing and submitting Pull Requests, bug fixes,
+      new features, theme/UI upgrades, and issue resolutions back to the
+      official GitHub repository (https://github.com/smartbwp/mrcaptions).
+
+3. STRICT PROHIBITION ON CLONING & EXTERNAL REDISTRIBUTION
+----------------------------------------------------------
+Without prior written permission from Saeed Bwp, you are STRICTLY PROHIBITED
+from:
+
+  (a) Cloning, copying, rebranding, or republishing this software or its
+      source code (in whole or in part, modified or unmodified) on any other
+      website, download portal, app store, file host, or third-party
+      repository.
+  (b) Selling, sublicensing, renting, or commercially exploiting MrCaptions
+      or any derivative work based on MrCaptions.
+  (c) Distributing compiled binaries, installers, or modified builds outside
+      the official GitHub repository (https://github.com/smartbwp/mrcaptions).
+
+Any unauthorized cloning, rebranding, or redistribution on other websites or
+platforms without written permission from Saeed Bwp is illegal and constitutes
+copyright and trademark infringement.
+
+4. CONTRIBUTIONS
+----------------
+By submitting a Pull Request, issue patch, or code contribution to
+https://github.com/smartbwp/mrcaptions, you agree that:
+
+  (a) Your contribution is your original work and does not infringe any
+      third-party rights.
+  (b) You grant Saeed Bwp a perpetual, worldwide, non-exclusive, royalty-free,
+      irrevocable license to use, modify, integrate, and distribute your
+      contribution as part of MrCaptions.
+
+5. THIRD-PARTY COMPONENTS
+-------------------------
+Third-party libraries, fonts, and tools bundled or referenced by MrCaptions
+(such as FFmpeg, Whisper models, SIL OFL fonts, and CC0 sound effects) remain
+subject to their respective open-source licenses listed in the `licenses/`
+directory.
+
+6. DISCLAIMER OF WARRANTY
+-------------------------
+THIS SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED. IN NO EVENT SHALL SAEED BWP BE LIABLE FOR ANY CLAIM, DAMAGES, OR
+OTHER LIABILITY ARISING FROM THE USE OF THIS SOFTWARE.
+
+For permissions or licensing inquiries, contact Saeed Bwp via
+https://github.com/smartbwp/mrcaptions or https://www.youtube.com/@SaeedBwp.

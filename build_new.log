@@ -1,0 +1,113 @@
+117 INFO: PyInstaller: 6.22.3, contrib hooks: 2026.11
+118 INFO: Python: 3.12.10
+139 INFO: Platform: Windows-11-10.0.26300-SP0
+139 INFO: Python environment: C:\Users\balou\Documents\AutoCaptionStudio\.venv
+142 INFO: Removing temporary files and cleaning cache in C:\Users\balou\AppData\Local\pyinstaller
+148 INFO: Module search paths (PYTHONPATH):
+['C:\\Users\\balou\\Documents\\AutoCaptionStudio',
+ 'C:\\Users\\balou\\AppData\\Local\\Programs\\Python\\Python312\\python312.zip',
+ 'C:\\Users\\balou\\AppData\\Local\\Programs\\Python\\Python312\\DLLs',
+ 'C:\\Users\\balou\\AppData\\Local\\Programs\\Python\\Python312\\Lib',
+ 'C:\\Users\\balou\\AppData\\Local\\Programs\\Python\\Python312',
+ 'C:\\Users\\balou\\Documents\\AutoCaptionStudio\\.venv',
+ 'C:\\Users\\balou\\Documents\\AutoCaptionStudio\\.venv\\Lib\\site-packages',
+ 'C:\\Users\\balou\\Documents\\AutoCaptionStudio']
+475 INFO: Appending 'datas' from .spec
+475 INFO: checking Analysis
+475 INFO: Building Analysis because Analysis-00.toc is non existent
+475 INFO: Looking for Python shared library...
+475 INFO: Using Python shared library: C:\Users\balou\AppData\Local\Programs\Python\Python312\python312.dll
+475 INFO: Running Analysis Analysis-00.toc
+475 INFO: Target bytecode optimization level: 0
+475 INFO: Initializing module dependency graph...
+477 INFO: Initializing module graph hook caches...
+484 INFO: Analyzing modules for base_library.zip ...
+1488 INFO: Processing standard module hook 'hook-encodings.py' from 'C:\\Users\\balou\\Documents\\AutoCaptionStudio\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+1812 INFO: Processing standard module hook 'hook-math.py' from 'C:\\Users\\balou\\Documents\\AutoCaptionStudio\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+2393 INFO: Processing standard module hook 'hook-pickle.py' from 'C:\\Users\\balou\\Documents\\AutoCaptionStudio\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+2987 INFO: Processing standard module hook 'hook-heapq.py' from 'C:\\Users\\balou\\Documents\\AutoCaptionStudio\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+3234 INFO: Caching module dependency graph...
+3257 INFO: Analyzing C:\Users\balou\Documents\AutoCaptionStudio\run.py
+3283 INFO: Processing standard module hook 'hook-_ctypes.py' from 'C:\\Users\\balou\\Documents\\AutoCaptionStudio\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+3290 INFO: Processing standard module hook 'hook-PySide6.py' from 'C:\\Users\\balou\\Documents\\AutoCaptionStudio\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+3447 INFO: Processing standard module hook 'hook-shiboken6.py' from 'C:\\Users\\balou\\Documents\\AutoCaptionStudio\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+3538 INFO: Processing standard module hook 'hook-PySide6.QtNetwork.py' from 'C:\\Users\\balou\\Documents\\AutoCaptionStudio\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+4736 INFO: Processing standard module hook 'hook-PySide6.QtCore.py' from 'C:\\Users\\balou\\Documents\\AutoCaptionStudio\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+6689 INFO: Processing standard module hook 'hook-PySide6.QtGui.py' from 'C:\\Users\\balou\\Documents\\AutoCaptionStudio\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+15059 INFO: Processing standard module hook 'hook-PySide6.QtWidgets.py' from 'C:\\Users\\balou\\Documents\\AutoCaptionStudio\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+16627 INFO: Processing standard module hook 'hook-platform.py' from 'C:\\Users\\balou\\Documents\\AutoCaptionStudio\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+16664 INFO: Processing pre-safe-import-module hook 'hook-typing_extensions.py' from 'C:\\Users\\balou\\Documents\\AutoCaptionStudio\\.venv\\Lib\\site-packages\\PyInstaller\\hooks\\pre_safe_import_module'
+16665 INFO: SetuptoolsInfo: initializing cached setuptools info...
+17213 INFO: Processing standard module hook 'hook-multiprocessing.util.py' from 'C:\\Users\\balou\\Documents\\AutoCaptionStudio\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+17329 INFO: Processing standard module hook 'hook-xml.py' from 'C:\\Users\\balou\\Documents\\AutoCaptionStudio\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+17580 INFO: Processing standard module hook 'hook-anyio.py' from 'C:\\Users\\balou\\Documents\\AutoCaptionStudio\\.venv\\Lib\\site-packages\\_pyinstaller_hooks_contrib\\stdhooks'
+18343 INFO: Processing pre-safe-import-module hook 'hook-backports.py' from 'C:\\Users\\balou\\Documents\\AutoCaptionStudio\\.venv\\Lib\\site-packages\\PyInstaller\\hooks\\pre_safe_import_module'
+18344 INFO: Setuptools: 'backports' appears to be a full setuptools-vendored copy - creating alias to 'setuptools._vendor.backports'!
+18347 INFO: Processing standard module hook 'hook-setuptools.py' from 'C:\\Users\\balou\\Documents\\AutoCaptionStudio\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+18353 INFO: Processing pre-safe-import-module hook 'hook-distutils.py' from 'C:\\Users\\balou\\Documents\\AutoCaptionStudio\\.venv\\Lib\\site-packages\\PyInstaller\\hooks\\pre_safe_import_module'
+18373 INFO: Processing standard module hook 'hook-sysconfig.py' from 'C:\\Users\\balou\\Documents\\AutoCaptionStudio\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+18376 INFO: Processing pre-safe-import-module hook 'hook-jaraco.py' from 'C:\\Users\\balou\\Documents\\AutoCaptionStudio\\.venv\\Lib\\site-packages\\PyInstaller\\hooks\\pre_safe_import_module'
+18376 INFO: Setuptools: 'jaraco' appears to be a full setuptools-vendored copy - creating alias to 'setuptools._vendor.jaraco'!
+18381 INFO: Processing pre-safe-import-module hook 'hook-more_itertools.py' from 'C:\\Users\\balou\\Documents\\AutoCaptionStudio\\.venv\\Lib\\site-packages\\PyInstaller\\hooks\\pre_safe_import_module'
+18381 INFO: Setuptools: 'more_itertools' appears to be a setuptools-vendored copy - creating alias to 'setuptools._vendor.more_itertools'!
+18437 INFO: Processing standard module hook 'hook-_osx_support.py' from 'C:\\Users\\balou\\Documents\\AutoCaptionStudio\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+18443 INFO: Processing pre-safe-import-module hook 'hook-packaging.py' from 'C:\\Users\\balou\\Documents\\AutoCaptionStudio\\.venv\\Lib\\site-packages\\PyInstaller\\hooks\\pre_safe_import_module'
+18556 INFO: Processing standard module hook 'hook-setuptools._vendor.jaraco.text.py' from 'C:\\Users\\balou\\Documents\\AutoCaptionStudio\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+18557 INFO: Processing pre-safe-import-module hook 'hook-importlib_resources.py' from 'C:\\Users\\balou\\Documents\\AutoCaptionStudio\\.venv\\Lib\\site-packages\\PyInstaller\\hooks\\pre_safe_import_module'
+18798 INFO: Processing pre-safe-import-module hook 'hook-tomli.py' from 'C:\\Users\\balou\\Documents\\AutoCaptionStudio\\.venv\\Lib\\site-packages\\PyInstaller\\hooks\\pre_safe_import_module'
+18800 INFO: Setuptools: 'tomli' appears to be a setuptools-vendored copy - creating alias to 'setuptools._vendor.tomli'!
+19057 INFO: Processing pre-safe-import-module hook 'hook-wheel.py' from 'C:\\Users\\balou\\Documents\\AutoCaptionStudio\\.venv\\Lib\\site-packages\\PyInstaller\\hooks\\pre_safe_import_module'
+19058 INFO: Setuptools: 'wheel' appears to be a setuptools-vendored copy - creating alias to 'setuptools._vendor.wheel'!
+19208 INFO: Processing standard module hook 'hook-difflib.py' from 'C:\\Users\\balou\\Documents\\AutoCaptionStudio\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+19252 INFO: Processing standard module hook 'hook-webbrowser.py' from 'C:\\Users\\balou\\Documents\\AutoCaptionStudio\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+19567 INFO: Processing standard module hook 'hook-sqlite3.py' from 'C:\\Users\\balou\\Documents\\AutoCaptionStudio\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+20383 INFO: Processing standard module hook 'hook-numpy.py' from 'C:\\Users\\balou\\Documents\\AutoCaptionStudio\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+21600 INFO: Processing standard module hook 'hook-fsspec.py' from 'C:\\Users\\balou\\Documents\\AutoCaptionStudio\\.venv\\Lib\\site-packages\\_pyinstaller_hooks_contrib\\stdhooks'
+22083 INFO: Processing standard module hook 'hook-av.py' from 'C:\\Users\\balou\\Documents\\AutoCaptionStudio\\.venv\\Lib\\site-packages\\_pyinstaller_hooks_contrib\\stdhooks'
+22499 INFO: Processing standard module hook 'hook-onnxruntime.py' from 'C:\\Users\\balou\\Documents\\AutoCaptionStudio\\.venv\\Lib\\site-packages\\_pyinstaller_hooks_contrib\\stdhooks'
+22544 INFO: Processing pre-safe-import-module hook 'hook-tensorflow.py' from 'C:\\Users\\balou\\Documents\\AutoCaptionStudio\\.venv\\Lib\\site-packages\\_pyinstaller_hooks_contrib\\pre_safe_import_module'
+22882 INFO: Processing standard module hook 'hook-PySide6.QtMultimedia.py' from 'C:\\Users\\balou\\Documents\\AutoCaptionStudio\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+25923 INFO: Processing module hooks (post-graph stage)...
+26240 INFO: Processing standard module hook 'hook-PySide6.QtMultimediaWidgets.py' from 'C:\\Users\\balou\\Documents\\AutoCaptionStudio\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+26692 INFO: Performing binary vs. data reclassification (184 entries)
+26727 INFO: Looking for ctypes DLLs
+26763 WARNING: Library cudnn_ops64_9.dll required via ctypes not found
+26765 WARNING: Library cublas64_12.dll required via ctypes not found
+26787 INFO: Analyzing run-time hooks ...
+26791 INFO: Including run-time hook 'pyi_rth_inspect.py' from 'C:\\Users\\balou\\Documents\\AutoCaptionStudio\\.venv\\Lib\\site-packages\\PyInstaller\\hooks\\rthooks'
+26792 INFO: Including run-time hook 'pyi_rth_pkgutil.py' from 'C:\\Users\\balou\\Documents\\AutoCaptionStudio\\.venv\\Lib\\site-packages\\PyInstaller\\hooks\\rthooks'
+26794 INFO: Including run-time hook 'pyi_rth_pyside6.py' from 'C:\\Users\\balou\\Documents\\AutoCaptionStudio\\.venv\\Lib\\site-packages\\PyInstaller\\hooks\\rthooks'
+26795 INFO: Processing pre-find-module-path hook 'hook-_pyi_rth_utils.py' from 'C:\\Users\\balou\\Documents\\AutoCaptionStudio\\.venv\\Lib\\site-packages\\PyInstaller\\hooks\\pre_find_module_path'
+26797 INFO: Processing standard module hook 'hook-_pyi_rth_utils.py' from 'C:\\Users\\balou\\Documents\\AutoCaptionStudio\\.venv\\Lib\\site-packages\\PyInstaller\\hooks'
+26799 INFO: Including run-time hook 'pyi_rth_multiprocessing.py' from 'C:\\Users\\balou\\Documents\\AutoCaptionStudio\\.venv\\Lib\\site-packages\\PyInstaller\\hooks\\rthooks'
+26800 INFO: Including run-time hook 'pyi_rth_setuptools.py' from 'C:\\Users\\balou\\Documents\\AutoCaptionStudio\\.venv\\Lib\\site-packages\\PyInstaller\\hooks\\rthooks'
+26814 INFO: Creating base_library.zip...
+26828 INFO: Looking for dynamic libraries
+27956 INFO: Extra DLL search directories (AddDllDirectory): ['C:\\Users\\balou\\Documents\\AutoCaptionStudio\\.venv\\Lib\\site-packages\\shiboken6', 'C:\\Users\\balou\\Documents\\AutoCaptionStudio\\.venv\\Lib\\site-packages\\numpy.libs', 'C:\\Users\\balou\\Documents\\AutoCaptionStudio\\.venv\\Lib\\site-packages\\av.libs', 'C:\\Users\\balou\\Documents\\AutoCaptionStudio\\.venv\\Lib\\site-packages\\ctranslate2']
+27957 INFO: Extra DLL search directories (PATH): ['C:\\Users\\balou\\Documents\\AutoCaptionStudio\\.venv\\Lib\\site-packages\\PySide6']
+29851 INFO: Warnings written to C:\Users\balou\Documents\AutoCaptionStudio\build_new\MrCaptions\warn-MrCaptions.txt
+29921 INFO: Graph cross-reference written to C:\Users\balou\Documents\AutoCaptionStudio\build_new\MrCaptions\xref-MrCaptions.html
+29950 INFO: checking PYZ
+29950 INFO: Building PYZ because PYZ-00.toc is non existent
+29950 INFO: Building PYZ (ZlibArchive) C:\Users\balou\Documents\AutoCaptionStudio\build_new\MrCaptions\PYZ-00.pyz
+30701 INFO: Building PYZ (ZlibArchive) C:\Users\balou\Documents\AutoCaptionStudio\build_new\MrCaptions\PYZ-00.pyz completed successfully.
+30718 INFO: checking PKG
+30718 INFO: Building PKG because PKG-00.toc is non existent
+30719 INFO: Building PKG (CArchive) MrCaptions.pkg
+30743 INFO: Building PKG (CArchive) MrCaptions.pkg completed successfully.
+30744 INFO: Bootloader C:\Users\balou\Documents\AutoCaptionStudio\.venv\Lib\site-packages\PyInstaller\bootloader\Windows-64bit-intel\runw.exe
+30744 INFO: checking EXE
+30744 INFO: Building EXE because EXE-00.toc is non existent
+30744 INFO: Building EXE from EXE-00.toc
+30744 INFO: Copying bootloader EXE to C:\Users\balou\Documents\AutoCaptionStudio\build_new\MrCaptions\MrCaptions.exe
+30779 INFO: Copying icon to EXE
+30808 INFO: Copying 0 resources to EXE
+30808 INFO: Embedding manifest in EXE
+30838 INFO: Appending PKG archive to EXE
+30887 INFO: Fixing EXE headers
+31057 INFO: Building EXE from EXE-00.toc completed successfully.
+31060 INFO: checking COLLECT
+31060 INFO: Building COLLECT because COLLECT-00.toc is non existent
+31060 INFO: Building COLLECT COLLECT-00.toc
+31575 INFO: Building COLLECT COLLECT-00.toc completed successfully.
+31580 INFO: Build complete! The results are available in: C:\Users\balou\Documents\AutoCaptionStudio\dist_new

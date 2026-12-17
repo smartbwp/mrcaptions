@@ -1,0 +1,1 @@
+Installed with MrCaptions-Setup. Your projects, models and settings stay in this folder.

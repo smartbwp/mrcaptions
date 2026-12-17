@@ -1,0 +1,1049 @@
+"""Intelligent Auto B-Roll engine:
+1. Analyzes selected captions or timeline caption segments to extract clean visual keywords.
+2. Searches local SQLite B-Roll library first (MY B-ROLL + already-downloaded stock).
+3. Searches Pixabay and Pexels when local match is missing, downloads into user B-Roll folder, and registers in SQLite.
+4. Returns timed non-overlapping placements ready to insert onto the B-roll timeline track."""
+import hashlib
+import logging
+import os
+import re
+import threading
+from urllib.parse import quote
+
+import requests
+from PySide6.QtCore import QThread, Signal
+
+from . import broll_library as BL, stock
+
+_LOG = logging.getLogger("mrcaptions.auto_broll")
+_HTTP_TIMEOUT = 10
+_WIKI_UA = {"User-Agent": "AutoBRollEditor/1.0 (https://saeedai.com/mr-captions)"}
+_DL_UA = {"User-Agent": "AutoBRollEditor/1.0 (compatible; MrCaptions/1.3)"}
+
+STOPWORDS = {
+    "the", "and", "for", "that", "this", "with", "from", "have", "are", "was", "were", "will", "would",
+    "could", "should", "about", "there", "their", "they", "them", "then", "than", "when", "what", "which",
+    "where", "while", "into", "onto", "your", "you", "our", "out", "just", "like", "very", "much", "more",
+    "also", "been", "being", "had", "has", "did", "does", "not", "can", "all", "any", "some", "such", "only",
+    "over", "under", "after", "before", "because", "here", "make", "made", "know", "really", "actually",
+    "today", "every", "these", "those", "going", "need", "want", "good", "great", "many", "most", "much",
+    # Roman Urdu / Hindi common glue words
+    "hai", "hain", "tha", "the", "thi", "aur", "par", "mein", "main", "ko", "ka", "ke", "ki", "se", "say",
+    "ne", "nay", "bhi", "to", "toh", "ye", "yeh", "wo", "woh", "jo", "jab", "tab", "ab", "abhi", "kar",
+    "kya", "kyun", "kaisa", "kaise", "lekin", "magar", "phir", "iss", "uss", "ek", "koi", "kuch", "sab",
+    "bahut", "bohat", "bohot", "hoon", "ho", "raha", "rahi", "rahe", "gaya", "gayi", "gaye", "liye", "liay",
+}
+
+
+def extract_keywords(text, max_k=4):
+    """Extract highest-signal visual keywords from a transcript segment while preserving meaning."""
+    words = re.findall(r"[A-Za-z]{3,}", text or "")
+    out = []
+    seen = set()
+    for w in words:
+        lw = w.lower()
+        if lw in STOPWORDS or lw in seen:
+            continue
+        seen.add(lw)
+        out.append(lw)
+    return out[:max_k]
+
+
+def build_search_queries(text):
+    """Build ordered descriptive queries (specific scene phrase -> shorter alternatives) for video/image search."""
+    kws_in_order = extract_keywords(text, max_k=5)
+    if not kws_in_order:
+        return [], []
+    by_len = sorted(kws_in_order, key=lambda x: (-len(x), kws_in_order.index(x)))
+    queries = []
+    if len(kws_in_order) >= 3:
+        queries.append(" ".join(kws_in_order[:4]))
+    if len(by_len) >= 2:
+        queries.append(" ".join(by_len[:2]))
+    queries.append(by_len[0])
+    # Deduplicate queries while preserving priority order
+    uniq = []
+    for q in queries:
+        qn = q.strip().lower()
+        if qn and qn not in uniq:
+            uniq.append(qn)
+    return uniq, by_len
+
+
+def _cap_text(c):
+    txt = (c.get("text") or "").strip()
+    if not txt and c.get("words"):
+        txt = " ".join(str(w.get("t", "")).strip() for w in c["words"] if str(w.get("t", "")).strip())
+    return txt
+
+
+def build_visual_segments(caps=None, raw_words=None, selected_idx=-1, min_dur=2.8, target_dur=4.8,
+                          max_dur=7.0, max_slots=0, timeline_end=0.0, fill_gaps=True):
+    """Convert existing Caption Generator data (`caps` or `raw_words`) into coherent timed visual segments.
+    Never re-transcribes audio; preserves exact start/end timestamps from the single transcript source of truth.
+    When `max_slots` <= 0 (default), covers 100% of the video without truncating halfway."""
+    caps = caps or []
+    if 0 <= selected_idx < len(caps):
+        c = caps[selected_idx]
+        s, e = float(c.get("s", 0.0)), float(c.get("e", 0.0))
+        return [{"s": s, "e": max(s + 0.5, e), "text": _cap_text(c), "words": list(c.get("words") or [])}]
+
+    source_items = []
+    if caps:
+        for c in caps:
+            s, e = float(c.get("s", 0.0)), float(c.get("e", 0.0))
+            txt = _cap_text(c)
+            if e > s and txt:
+                source_items.append({"s": s, "e": e, "text": txt, "words": list(c.get("words") or [])})
+    elif raw_words:
+        for w in raw_words:
+            s, e = float(w.get("s", 0.0)), float(w.get("e", 0.0))
+            t = str(w.get("t", "")).strip()
+            if e > s and t:
+                source_items.append({"s": s, "e": e, "text": t, "words": [w]})
+
+    if not source_items:
+        return []
+
+    # If a finite max_slots cap is set on a long video, scale segment duration proportionally
+    # so segments cover 0%..100% of the full video instead of stopping at 50% and looping the last clip.
+    total_span = max(float(timeline_end or 0.0), float(source_items[-1]["e"]) - float(source_items[0]["s"]))
+    eff_min = float(min_dur)
+    eff_target = float(target_dur)
+    eff_max = float(max_dur)
+    if max_slots and max_slots > 0 and total_span > max_slots * eff_target:
+        eff_target = max(eff_target, total_span / float(max_slots))
+        eff_min = max(eff_min, eff_target * 0.65)
+        eff_max = max(eff_max, eff_target * 1.35)
+
+    segments = []
+    cur = None
+    for item in source_items:
+        if cur is None:
+            cur = {"s": item["s"], "e": item["e"], "texts": [item["text"]], "words": list(item["words"])}
+            continue
+        gap = item["s"] - cur["e"]
+        cur_dur = cur["e"] - cur["s"]
+        next_dur = item["e"] - cur["s"]
+        ends_sentence = cur["texts"][-1].rstrip().endswith((".", "!", "?", "۔"))
+        should_split = (
+            gap > 1.2
+            or next_dur > eff_max
+            or (cur_dur >= eff_min and ends_sentence)
+            or cur_dur >= eff_target
+        )
+        if should_split:
+            segments.append({
+                "s": cur["s"],
+                "e": cur["e"],
+                "text": " ".join(cur["texts"]).strip(),
+                "words": cur["words"],
+            })
+            if max_slots and max_slots > 0 and len(segments) >= max_slots:
+                cur = None
+                break
+            cur = {"s": item["s"], "e": item["e"], "texts": [item["text"]], "words": list(item["words"])}
+        else:
+            cur["e"] = item["e"]
+            cur["texts"].append(item["text"])
+            cur["words"].extend(item["words"])
+
+    if cur is not None and (not max_slots or max_slots <= 0 or len(segments) < max_slots):
+        segments.append({
+            "s": cur["s"],
+            "e": cur["e"],
+            "text": " ".join(cur["texts"]).strip(),
+            "words": cur["words"],
+        })
+    if fill_gaps and selected_idx < 0 and segments:
+        if 0.0 < float(segments[0]["s"]) <= 3.0:
+            segments[0]["s"] = 0.0
+        for i in range(len(segments) - 1):
+            nxt_s = float(segments[i + 1]["s"])
+            if float(segments[i]["e"]) < nxt_s:
+                segments[i]["e"] = nxt_s
+        # Only close a small trailing gap at the end of the video (never stretch 1 clip across half the video)
+        if timeline_end and 0.05 < (float(timeline_end) - float(segments[-1]["e"])) <= max(12.0, eff_max * 2.0):
+            segments[-1]["e"] = float(timeline_end)
+    return segments
+
+
+def select_target_captions(caps, selected_idx=-1, min_gap=3.5, max_slots=12):
+    """Backward-compatible wrapper returning visual segments derived from `caps`."""
+    return build_visual_segments(caps=caps, selected_idx=selected_idx, min_dur=min_gap, max_slots=max_slots)
+
+
+def _cache_folder(root=""):
+    base = root or stock.get_broll_root()
+    out = os.path.join(base, "fallback_cache")
+    os.makedirs(out, exist_ok=True)
+    return out
+
+
+_NSFW_RE = re.compile(
+    r"(?:^|[^a-z0-9])("
+    r"nsfw|18\+|xxx|porn|porno|pornography|hentai|erotic|erotica|nudity|nude|naked|"
+    r"topless|sex|sexual|sexy|lingerie|bikini\s*model|onlyfans|playboy|penthouse|"
+    r"xvideos|pornhub|xnxx|xhamster|redtube|youporn|brazzers|chaturbate|camgirl|"
+    r"stripper|striptease|fetish|bdsm|boobs|breasts|nipple|genital|penis|vagina|asshole"
+    r")(?:$|[^a-z0-9])",
+    re.IGNORECASE,
+)
+
+
+def _is_nsfw_text(*parts) -> bool:
+    """Return True if any metadata string (title, URL, subject, tag, keyword) contains 18+/NSFW terms."""
+    for part in parts:
+        if not part:
+            continue
+        if isinstance(part, (list, tuple, set)):
+            if _is_nsfw_text(*part):
+                return True
+            continue
+        if _NSFW_RE.search(str(part)):
+            return True
+    return False
+
+
+def _search_internet_archive(keyword, timeout=_HTTP_TIMEOUT, cancel=None):
+    """Layer 3 (No API key): Internet Archive movies search -> list of candidate MP4 URLs."""
+    if cancel is not None and cancel.is_set():
+        return []
+    if _is_nsfw_text(keyword):
+        return []
+    out = []
+    try:
+        resp = requests.get(
+            "https://archive.org/advancedsearch.php",
+            params={
+                "q": f"{keyword} AND mediatype:(movies) AND -collection:(erotica OR adult OR nsfw OR xxx)",
+                "fl[]": ["identifier", "title", "subject"],
+                "rows": 4,
+                "output": "json",
+            },
+            headers=_DL_UA,
+            timeout=timeout,
+        )
+        if resp.status_code != 200:
+            return []
+        docs = ((resp.json() or {}).get("response") or {}).get("docs") or []
+    except Exception:
+        return []
+
+    for doc in docs:
+        if cancel is not None and cancel.is_set():
+            break
+        ident = str(doc.get("identifier") or "").strip()
+        if not ident or _is_nsfw_text(ident, doc.get("title"), doc.get("subject")):
+            continue
+        try:
+            mresp = requests.get(
+                f"https://archive.org/metadata/{quote(ident)}/files",
+                headers=_DL_UA,
+                timeout=timeout,
+            )
+            if mresp.status_code != 200:
+                continue
+            files = (mresp.json() or {}).get("result") or []
+        except Exception:
+            continue
+        mp4s = []
+        for f in files:
+            name = str(f.get("name") or "")
+            if not name.lower().endswith(".mp4"):
+                continue
+            try:
+                sz = int(f.get("size") or 0)
+            except Exception:
+                sz = 0
+            # Skip tiny stubs (<20KB) and huge multi-hundred-MB raw files (>150MB) when possible
+            if 0 < sz < 20_000:
+                continue
+            mp4s.append((sz if sz > 0 else 50_000_000, name))
+        if not mp4s:
+            continue
+        # Prefer smaller web-ready MP4s first
+        mp4s.sort(key=lambda x: x[0])
+        for sz, fname in mp4s[:2]:
+            if sz > 150_000_000 and len(mp4s) > 1:
+                continue
+            url = f"https://archive.org/download/{quote(ident)}/{quote(fname)}"
+            out.append({
+                "source": "internet_archive",
+                "type": "video",
+                "url": url,
+                "id": f"{ident}/{fname}",
+                "title": ident,
+                "page": f"https://archive.org/details/{quote(ident)}",
+            })
+    return out
+
+
+def _search_wikimedia_commons(keyword, timeout=_HTTP_TIMEOUT, cancel=None):
+    """Layer 4 (No API key): Wikimedia Commons image search (strictly JPEG/PNG, custom User-Agent)."""
+    if cancel is not None and cancel.is_set():
+        return []
+    try:
+        resp = requests.get(
+            "https://commons.wikimedia.org/w/api.php",
+            params={
+                "action": "query",
+                "generator": "search",
+                "gsrsearch": keyword,
+                "gsrnamespace": 6,
+                "gsrlimit": 5,
+                "prop": "imageinfo",
+                "iiprop": "url|mime",
+                "format": "json",
+            },
+            headers=_WIKI_UA,
+            timeout=timeout,
+        )
+        if resp.status_code != 200:
+            return []
+        pages = ((resp.json() or {}).get("query") or {}).get("pages") or {}
+    except Exception:
+        return []
+
+    out = []
+    for pid, page in pages.items():
+        if cancel is not None and cancel.is_set():
+            break
+        infos = page.get("imageinfo") or []
+        if not infos:
+            continue
+        info = infos[0]
+        mime = str(info.get("mime") or "").lower().strip()
+        url = str(info.get("url") or "").strip()
+        if mime not in ("image/jpeg", "image/png") or not url.startswith(("http://", "https://")):
+            continue
+        low = url.lower()
+        if any(low.endswith(bad) for bad in (".svg", ".pdf", ".tiff", ".tif", ".webp", ".gif")):
+            continue
+        if _is_nsfw_text(page.get("title"), url):
+            continue
+        out.append({
+            "source": "wikimedia",
+            "type": "image",
+            "url": url,
+            "id": str(pid),
+            "title": str(page.get("title") or keyword),
+            "mime": mime,
+            "page": f"https://commons.wikimedia.org/?curid={pid}",
+        })
+    return out
+
+
+def _search_wikipedia_images(keyword, timeout=_HTTP_TIMEOUT, cancel=None):
+    """Layer 4A (No API key): Wikipedia PageImages API — exact real historical, war, person & place photos (1280px)."""
+    if (cancel is not None and cancel.is_set()) or _is_nsfw_text(keyword):
+        return []
+    try:
+        resp = requests.get(
+            "https://en.wikipedia.org/w/api.php",
+            params={
+                "action": "query",
+                "generator": "search",
+                "gsrsearch": keyword,
+                "gsrlimit": 6,
+                "prop": "pageimages",
+                "piprop": "thumbnail",
+                "pithumbsize": 1280,
+                "format": "json",
+            },
+            headers=_WIKI_UA,
+            timeout=timeout,
+        )
+        if resp.status_code != 200:
+            return []
+        j = resp.json() or {}
+    except Exception:
+        return []
+    pages = (j.get("query") or {}).get("pages") or {}
+    out = []
+    for pid, p in sorted(pages.items(), key=lambda kv: int((kv[1] or {}).get("index", 999))):
+        if cancel is not None and cancel.is_set():
+            break
+        thumb = (p.get("thumbnail") or {})
+        img_url = str(thumb.get("source") or "").strip()
+        if not img_url.startswith(("http://", "https://")):
+            continue
+        low = img_url.lower().split("?")[0]
+        if ".svg" in low or low.endswith((".pdf", ".tif", ".tiff")):
+            continue
+        title = str(p.get("title") or keyword)
+        if _is_nsfw_text(title, img_url):
+            continue
+        out.append({
+            "source": "wikimedia",
+            "type": "image",
+            "url": img_url,
+            "id": f"wp_{pid}",
+            "title": title,
+            "page": f"https://en.wikipedia.org/?curid={pid}",
+        })
+    return out
+
+
+def _search_openverse_images(keyword, timeout=_HTTP_TIMEOUT, cancel=None, orientation=""):
+    """Layer 4B (No API key): Openverse API — Creative Commons & Public Domain HD photos (war, history, documentary)."""
+    if (cancel is not None and cancel.is_set()) or _is_nsfw_text(keyword):
+        return []
+    try:
+        params = {"q": keyword, "page_size": 10, "mature": "false"}
+        if orientation == "landscape":
+            params["aspect_ratio"] = "wide"
+        elif orientation == "portrait":
+            params["aspect_ratio"] = "tall"
+        resp = requests.get(
+            "https://api.openverse.org/v1/images/",
+            params=params,
+            headers=_WIKI_UA,
+            timeout=timeout,
+        )
+        if resp.status_code != 200:
+            return []
+        j = resp.json() or {}
+    except Exception:
+        return []
+    out = []
+    for idx, item in enumerate((j or {}).get("results") or []):
+        if cancel is not None and cancel.is_set():
+            break
+        img_url = str(item.get("url") or "").strip()
+        if not img_url.startswith(("http://", "https://")):
+            continue
+        low = img_url.lower().split("?")[0]
+        if any(low.endswith(bad) for bad in (".svg", ".pdf", ".tiff", ".tif", ".gif")):
+            continue
+        title = str(item.get("title") or keyword)
+        if _is_nsfw_text(title, img_url, item.get("foreign_landing_url")):
+            continue
+        out.append({
+            "source": "web_fallback",
+            "type": "image",
+            "url": img_url,
+            "id": str(item.get("id") or hashlib.sha1(img_url.encode("utf-8", "ignore")).hexdigest()[:12]) + f"_{idx}",
+            "title": title,
+            "page": str(item.get("foreign_landing_url") or ""),
+            "w": int(item.get("width") or 0),
+            "h": int(item.get("height") or 0),
+        })
+    return out
+
+
+def _search_web_fallback(keyword, timeout=_HTTP_TIMEOUT, cancel=None, orientation=""):
+    """Layer 5 (No API key): Openverse HD CC/PD web photos + Wikipedia PageImages (reliable replacement for ddgs)."""
+    out = _search_openverse_images(keyword, timeout=timeout, cancel=cancel, orientation=orientation)
+    if not out:
+        out = _search_wikipedia_images(keyword, timeout=timeout, cancel=cancel)
+    return out
+
+
+def _valid_downloaded_file(path, media_type):
+    if not path or not os.path.isfile(path):
+        return False
+    try:
+        sz = os.path.getsize(path)
+        if sz < 1024:
+            return False
+        with open(path, "rb") as f:
+            head = f.read(32)
+        if media_type == "image":
+            # Valid JPEG, PNG, or WebP header (reject HTML error pages)
+            if head.startswith((b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n", b"RIFF")):
+                return True
+            return False
+        # Video: reject obvious HTML/XML responses
+        low = head.lstrip().lower()
+        if low.startswith((b"<!doctype", b"<html", b"<?xml")):
+            return False
+        return True
+    except Exception:
+        return False
+
+
+def download_and_verify_asset(url, media_type, cache_dir, source, keyword, timeout=_HTTP_TIMEOUT, cancel=None):
+    """Download URL to local cache, verify HTTP 200 and non-empty valid file. Returns local path or None."""
+    if not url or (cancel is not None and cancel.is_set()):
+        return None
+    os.makedirs(cache_dir, exist_ok=True)
+    hkey = hashlib.sha1(f"{source}:{url}".encode("utf-8", "ignore")).hexdigest()[:14]
+    slug = re.sub(r"[^a-z0-9]+", "_", (keyword or "clip").lower()).strip("_")[:24] or "clip"
+    ext = ".mp4" if media_type == "video" else (".png" if ".png" in url.lower().split("?")[0] else ".jpg")
+    dest = os.path.join(cache_dir, f"{source}_{slug}_{hkey}{ext}")
+    if _valid_downloaded_file(dest, media_type):
+        return dest
+    tmp = dest + ".part"
+    headers = _WIKI_UA if source == "wikimedia" else _DL_UA
+    max_bytes = 35 * 1024 * 1024 if media_type == "video" else 20 * 1024 * 1024
+    import time as _t
+    deadline = _t.monotonic() + (18.0 if media_type == "video" else 12.0)
+    try:
+        with requests.get(url, headers=headers, stream=True, timeout=timeout, allow_redirects=True) as r:
+            if r.status_code != 200:
+                return None
+            ctype = (r.headers.get("Content-Type") or "").lower()
+            if "text/html" in ctype or "application/json" in ctype:
+                return None
+            total = 0
+            with open(tmp, "wb") as f:
+                for chunk in r.iter_content(chunk_size=65536):
+                    if (cancel is not None and cancel.is_set()) or _t.monotonic() > deadline:
+                        return None
+                    if not chunk:
+                        continue
+                    total += len(chunk)
+                    if total > max_bytes:
+                        return None
+                    f.write(chunk)
+        if not _valid_downloaded_file(tmp, media_type):
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+            return None
+        os.replace(tmp, dest)
+        return dest
+    except Exception:
+        try:
+            if os.path.isfile(tmp):
+                os.remove(tmp)
+        except OSError:
+            pass
+        return None
+
+
+def _search_web_images_ddgs(keyword, timeout=_HTTP_TIMEOUT, cancel=None, orientation=""):
+    """Layer 5 (No API key): Live Web Image Search via ddgs (Google/Bing/DDG web images)."""
+    if (cancel is not None and cancel.is_set()) or _is_nsfw_text(keyword):
+        return []
+    try:
+        from ddgs import DDGS
+        out = []
+        ddgs_kw = {"max_results": 10, "safesearch": "moderate"}
+        if orientation == "landscape":
+            ddgs_kw["layout"] = "Wide"
+        elif orientation == "portrait":
+            ddgs_kw["layout"] = "Tall"
+        with DDGS() as ddgs:
+            for idx, item in enumerate(ddgs.images(keyword, **ddgs_kw) or []):
+                if cancel is not None and cancel.is_set():
+                    break
+                img_url = str(item.get("image") or "").strip()
+                if not img_url.startswith(("http://", "https://")):
+                    continue
+                low = img_url.lower().split("?")[0]
+                if any(low.endswith(bad) for bad in (".svg", ".pdf", ".tif", ".tiff", ".gif")):
+                    continue
+                title = str(item.get("title") or keyword)
+                if _is_nsfw_text(title, img_url, item.get("url")):
+                    continue
+                iw = int(item.get("width") or 0)
+                ih = int(item.get("height") or 0)
+                if orientation == "landscape" and iw > 0 and ih > 0 and ih > iw * 1.05:
+                    continue
+                if orientation == "portrait" and iw > 0 and ih > 0 and iw > ih * 1.05:
+                    continue
+                out.append({
+                    "source": "web_images",
+                    "type": "image",
+                    "url": img_url,
+                    "id": f"web_{idx}_{abs(hash(img_url)) % 999999}",
+                    "title": title,
+                    "page": str(item.get("url") or ""),
+                    "w": iw,
+                    "h": ih,
+                })
+        return out
+    except Exception:
+        return []
+
+
+def _search_bing_images(keyword, timeout=_HTTP_TIMEOUT, cancel=None, orientation=""):
+    """Layer 5B (No API key): Fast Bing Web HD Image Search — finds any real-world person, brand, news, war, or topic."""
+    if (cancel is not None and cancel.is_set()) or _is_nsfw_text(keyword):
+        return []
+    try:
+        params = {"q": keyword, "first": 1}
+        if orientation == "landscape":
+            params["qft"] = "+filterui:aspect-wide"
+        elif orientation == "portrait":
+            params["qft"] = "+filterui:aspect-tall"
+        resp = requests.get(
+            "https://www.bing.com/images/search",
+            params=params,
+            headers={
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36",
+                "Accept-Language": "en-US,en;q=0.9",
+            },
+            timeout=timeout,
+        )
+        if resp.status_code != 200:
+            return []
+        urls = re.findall(r'murl&quot;:&quot;(https?://[^&]+?)&quot;', resp.text)
+        out = []
+        for idx, img_url in enumerate(urls[:10]):
+            if cancel is not None and cancel.is_set():
+                break
+            low = img_url.lower().split("?")[0]
+            if any(low.endswith(bad) for bad in (".svg", ".pdf", ".tif", ".tiff", ".gif", ".webp")):
+                continue
+            if _is_nsfw_text(keyword, img_url):
+                continue
+            out.append({
+                "source": "bing_images",
+                "type": "image",
+                "url": img_url,
+                "id": f"bing_{idx}_{abs(hash(img_url)) % 999999}",
+                "title": keyword,
+                "page": "",
+            })
+        return out
+    except Exception:
+        return []
+
+
+def resolve_broll_for_scene(keyword: str, orientation: str = "portrait",
+                            pexels_key: str = "", pixabay_key: str = "",
+                            cache_dir: str = "", used_remote_ids=None, used_paths=None,
+                            cancel=None, download: bool = True, on_status=None,
+                            documentary_mode: bool = False, images_only: bool = False):
+    """Unified multi-layer B-Roll waterfall resolver (stops at first valid, unused downloadable asset).
+    Standard mode: Pexels -> Pixabay -> Internet Archive -> Wikipedia -> Openverse -> Wikimedia.
+    Documentary mode: Wikipedia -> Openverse -> Wikimedia -> Internet Archive -> Pexels -> Pixabay.
+    """
+    kw = (keyword or "").strip()
+    if not kw:
+        return None
+    used = used_remote_ids if used_remote_ids is not None else set()
+    used_p = used_paths if used_paths is not None else set()
+    cdir = cache_dir or _cache_folder()
+
+    def _try_stock():
+        for src, key in (("pexels", pexels_key), ("pixabay", pixabay_key)):
+            if not key or (cancel is not None and cancel.is_set()):
+                continue
+            if on_status:
+                on_status(f"Searching {src.title()} for '{kw}'...")
+            for page in (1, 2):
+                if cancel is not None and cancel.is_set():
+                    break
+                try:
+                    items, more = stock.search(src, key, kw, page=page, orient=orientation)
+                except Exception:
+                    items, more = [], False
+                for cand in items[:15]:
+                    if _is_nsfw_text(cand.get("title"), cand.get("url"), cand.get("tags")):
+                        continue
+                    cid = src + str(cand.get("id", ""))
+                    if cid in used:
+                        continue
+                    url = cand.get("url") or ""
+                    if not download:
+                        return {"source": src, "type": "video", "url": url, "keyword": kw, "cand": cand}
+                    dl_path = stock.have(cand)
+                    if dl_path and os.path.abspath(dl_path) in used_p:
+                        used.add(cid)
+                        continue
+                    if not dl_path or not os.path.isfile(dl_path) or os.path.getsize(dl_path) <= 0:
+                        try:
+                            dl_path = stock.download(cand, "url", cancel=cancel)
+                        except Exception:
+                            continue
+                    if dl_path and os.path.isfile(dl_path) and os.path.getsize(dl_path) > 0:
+                        ap = os.path.abspath(dl_path)
+                        if ap in used_p:
+                            used.add(cid)
+                            continue
+                        used.add(cid)
+                        used_p.add(ap)
+                        _LOG.info("[Auto B-Roll] '%s' -> %s (%s)", kw, src, os.path.basename(dl_path))
+                        return {
+                            "source": src, "type": "video", "url": url, "path": dl_path,
+                            "keyword": kw, "id": str(cand.get("id", "")),
+                            "title": cand.get("title") or kw, "by": cand.get("by") or "",
+                            "page": cand.get("page") or "", "duration": float(cand.get("duration") or 0.0),
+                            "w": int(cand.get("w") or 0), "h": int(cand.get("h") or 0),
+                        }
+                if not more:
+                    break
+        return None
+
+    def _try_fallbacks(layers):
+        import random as _rnd
+        for src, fn in layers:
+            if cancel is not None and cancel.is_set():
+                return None
+            if on_status:
+                on_status(f"Searching [{src}] for '{kw}'...")
+            try:
+                try:
+                    cands = list(fn(kw, timeout=_HTTP_TIMEOUT, cancel=cancel, orientation=orientation) or [])
+                except TypeError:
+                    cands = list(fn(kw, timeout=_HTTP_TIMEOUT, cancel=cancel) or [])
+            except Exception:
+                cands = []
+            # Prefer candidates whose dimensions match target player orientation (landscape vs portrait)
+            if orientation in ("landscape", "portrait") and cands:
+                def _ori_rank(c):
+                    cw, ch = int(c.get("w") or 0), int(c.get("h") or 0)
+                    if cw <= 0 or ch <= 0:
+                        return 1
+                    if orientation == "landscape":
+                        return 0 if cw >= ch else 2
+                    return 0 if ch >= cw else 2
+                cands.sort(key=_ori_rank)
+                # In documentary mode, shuffle only within matching/unknown orientation candidates (never promote wrong-orientation!)
+                if documentary_mode and len(cands) > 2:
+                    good = [c for c in cands if _ori_rank(c) <= 1]
+                    bad = [c for c in cands if _ori_rank(c) > 1]
+                    top_n = min(6, len(good))
+                    head = good[:top_n]
+                    _rnd.shuffle(head)
+                    cands = head + good[top_n:] + bad
+            elif documentary_mode and len(cands) > 2:
+                top_n = min(6, len(cands))
+                head = cands[:top_n]
+                _rnd.shuffle(head)
+                cands = head + cands[top_n:]
+            for cand in cands:
+                if cancel is not None and cancel.is_set():
+                    return None
+                cid = src + str(cand.get("id") or cand.get("url") or "")
+                if cid in used:
+                    continue
+                if not download:
+                    return {"source": src, "type": cand["type"], "url": cand["url"], "keyword": kw}
+                dl_path = download_and_verify_asset(
+                    cand["url"], cand["type"], cdir, src, kw, timeout=_HTTP_TIMEOUT, cancel=cancel,
+                )
+                if dl_path:
+                    ap = os.path.abspath(dl_path)
+                    if ap in used_p:
+                        used.add(cid)
+                        continue
+                    used.add(cid)
+                    used_p.add(ap)
+                    _LOG.info("[Auto B-Roll] '%s' -> %s (%s)", kw, src, os.path.basename(dl_path))
+                    return {
+                        "source": cand.get("source") or src,
+                        "type": cand["type"],
+                        "url": cand["url"],
+                        "path": dl_path,
+                        "keyword": kw,
+                        "id": str(cand.get("id") or ""),
+                        "title": cand.get("title") or kw,
+                        "page": cand.get("page") or "",
+                        "ken_burns": cand["type"] == "image",
+                    }
+        return None
+
+    if images_only:
+        return _try_fallbacks((
+            ("web_images", _search_web_images_ddgs),
+            ("bing_images", _search_bing_images),
+            ("wikipedia", _search_wikipedia_images),
+            ("openverse", _search_openverse_images),
+            ("wikimedia", _search_wikimedia_commons),
+        ))
+
+    if documentary_mode:
+        res = _try_fallbacks((
+            ("web_images", _search_web_images_ddgs),
+            ("bing_images", _search_bing_images),
+            ("wikipedia", _search_wikipedia_images),
+            ("openverse", _search_openverse_images),
+            ("wikimedia", _search_wikimedia_commons),
+            ("internet_archive", _search_internet_archive),
+        ))
+        if res is not None:
+            return res
+        return _try_stock()
+
+    # Smart routing: for specific multi-word / proper-noun / real-world topics (that Pexels/Pixabay rarely have),
+    # try Web/Google/Bing Images + Wikipedia first so visuals actually match the exact subject!
+    kw_words = [w for w in re.split(r"\s+", kw) if w]
+    is_specific_topic = len(kw_words) >= 3 or any(w[0].isupper() and i > 0 for i, w in enumerate(kw_words))
+    if is_specific_topic:
+        res = _try_fallbacks((
+            ("web_images", _search_web_images_ddgs),
+            ("bing_images", _search_bing_images),
+            ("wikipedia", _search_wikipedia_images),
+        ))
+        if res is not None:
+            return res
+
+    res = _try_stock()
+    if res is not None:
+        return res
+    return _try_fallbacks((
+        ("internet_archive", _search_internet_archive),
+        ("web_images", _search_web_images_ddgs),
+        ("bing_images", _search_bing_images),
+        ("wikipedia", _search_wikipedia_images),
+        ("openverse", _search_openverse_images),
+        ("wikimedia", _search_wikimedia_commons),
+    ))
+
+
+def auto_find_and_fetch(caps, raw_words=None, selected_idx=-1, root="", orient="",
+                        pexels_key="", pixabay_key="", google_key="", google_cx="",
+                        max_slots=16, timeline_end=0.0, fill_gaps=True, cancel=None,
+                        on_progress=None, on_placement=None, documentary_mode=False,
+                        images_only=False):
+    """For each visual transcript segment follow strict priority:
+    1) Local B-Roll library videos
+    2) Pexels API (Layer 1)
+    3) Pixabay API (Layer 2)
+    4) Internet Archive API (Layer 3 - zero API key)
+    5) Wikimedia Commons API (Layer 4 - zero API key)
+    6) Web Image Fallback via ddgs (Layer 5 - zero API key)
+    Returns {"ok": True, "placements": [...], "stats": {...}}."""
+    segments = build_visual_segments(
+        caps=caps, raw_words=raw_words, selected_idx=selected_idx,
+        max_slots=max_slots, timeline_end=timeline_end, fill_gaps=fill_gaps,
+    )
+    stats = {
+        "segments_analyzed": len(segments),
+        "video_matches": 0,
+        "videos_downloaded": 0,
+        "image_fallbacks": 0,
+        "images_downloaded": 0,
+        "clips_inserted": 0,
+        "failed_segments": 0,
+        "failed_details": [],
+        "warnings": [],
+        "source_log": [],
+        "google_unconfigured": False,
+    }
+    if not segments:
+        return {"ok": True, "placements": [], "stats": stats}
+
+    if root:
+        stock.set_broll_root(root)
+        BL.ensure_layout(root)
+    eff_root = root or stock.get_broll_root()
+    fb_cache = _cache_folder(eff_root)
+
+    placements = []
+    used_paths = set()
+    used_remote_ids = set()
+    # In documentary mode, load recent remote IDs so every run fetches FRESH new images/videos from the web!
+    recent_file = os.path.join(fb_cache, "_doc_recent_used.json")
+    recent_ids = []
+    if documentary_mode and os.path.isfile(recent_file):
+        try:
+            import json as _rj
+            recent_ids = list(_rj.load(open(recent_file, encoding="utf-8")) or [])[-80:]
+            used_remote_ids.update(recent_ids)
+        except Exception:
+            recent_ids = []
+    tot = len(segments)
+
+    def _aspect_warn(w, h, q):
+        if not orient or not w or not h:
+            return ""
+        cand_ori = "portrait" if h > w else ("landscape" if w > h else "square")
+        if orient == "portrait" and cand_ori == "landscape":
+            return f"Landscape image ({w}x{h}) for '{q}' may crop subjects on portrait canvas."
+        if orient == "landscape" and cand_ori == "portrait":
+            return f"Portrait image ({w}x{h}) for '{q}' may crop subjects on landscape canvas."
+        return ""
+
+    for idx, seg in enumerate(segments):
+        if cancel is not None and cancel.is_set():
+            break
+        queries, kws = build_search_queries(seg.get("text") or "")
+        if not queries:
+            stats["failed_segments"] += 1
+            stats["failed_details"].append(f"{seg['s']:.1f}s-{seg['e']:.1f}s (no visual keywords)")
+            continue
+        q_primary = queries[0]
+        seg_start = float(seg["s"])
+        seg_dur = max(0.5, float(seg["e"]) - seg_start)
+        if on_progress:
+            on_progress((idx + 0.05) / tot, f"Segment {idx + 1}/{tot}: resolving '{q_primary}'...")
+
+        # 0. Existing local B-Roll library (SKIPPED first in documentary_mode / images_only so we fetch FRESH online data;
+        #    used automatically as offline fallback below if internet is unavailable!)
+        local_vid, sc = (None, 0) if (images_only or documentary_mode) else BL.search_local_best(kws, orientation=orient, media_type="video", exclude_paths=used_paths)
+        if local_vid is not None and sc >= 2:
+            p = local_vid["path"]
+            used_paths.add(os.path.abspath(p))
+            stats["video_matches"] += 1
+            v_dur = float(local_vid.get("duration") or seg_dur)
+            src_name = local_vid.get("source") or "user"
+            stats["source_log"].append({"keyword": q_primary, "source": src_name, "type": "video", "start": seg_start})
+            pl = {
+                "start": seg_start,
+                "dur": seg_dur,
+                "src_duration": v_dur,
+                "path": p,
+                "keyword": q_primary,
+                "source": src_name,
+                "media_type": "video",
+                "w": int(local_vid.get("width") or 0),
+                "h": int(local_vid.get("height") or 0),
+                "license_info": local_vid.get("license_info") or "",
+            }
+            placements.append(pl)
+            if on_placement:
+                on_placement(pl)
+            continue
+
+        # 1..5. Unified 5-layer waterfall: Pexels -> Pixabay -> Internet Archive -> Wikimedia -> ddgs Web Fallback
+        resolved = None
+        for q_try in queries[:2]:
+            if cancel is not None and cancel.is_set():
+                break
+            resolved = resolve_broll_for_scene(
+                q_try,
+                orientation=orient or "portrait",
+                pexels_key=pexels_key,
+                pixabay_key=pixabay_key,
+                cache_dir=fb_cache,
+                used_remote_ids=used_remote_ids,
+                used_paths=used_paths,
+                cancel=cancel,
+                download=True,
+                on_status=(lambda s_msg, i_=idx: on_progress((i_ + 0.45) / tot, f"Segment {i_ + 1}/{tot}: {s_msg}")) if on_progress else None,
+                documentary_mode=documentary_mode,
+                images_only=images_only,
+            )
+            if resolved is not None:
+                break
+
+        # Offline fallback for documentary_mode: if internet search failed/offline, reuse local library cleanly!
+        if resolved is None and documentary_mode:
+            loc_fb, _sc_fb = BL.search_local_best(kws, orientation=orient, media_type=None, exclude_paths=used_paths)
+            if loc_fb is not None and os.path.isfile(loc_fb.get("path") or ""):
+                p_fb = loc_fb["path"]
+                used_paths.add(os.path.abspath(p_fb))
+                mt_fb = loc_fb.get("media_type") or ("image" if p_fb.lower().endswith((".png", ".jpg", ".jpeg", ".webp")) else "video")
+                if mt_fb == "video":
+                    stats["video_matches"] += 1
+                else:
+                    stats["image_fallbacks"] += 1
+                pl_fb = {
+                    "start": seg_start, "dur": seg_dur,
+                    "src_duration": float(loc_fb.get("duration") or seg_dur),
+                    "path": p_fb, "keyword": q_primary, "source": loc_fb.get("source") or "local_offline",
+                    "media_type": mt_fb, "w": int(loc_fb.get("width") or 0), "h": int(loc_fb.get("height") or 0),
+                    "license_info": loc_fb.get("license_info") or "",
+                }
+                placements.append(pl_fb)
+                if on_placement:
+                    on_placement(pl_fb)
+                continue
+
+        if resolved is not None and resolved.get("path"):
+            dl_path = resolved["path"]
+            src_name = resolved["source"]
+            mtype = resolved["type"]
+            q_used = resolved.get("keyword") or q_primary
+            reg = BL.register_file(
+                eff_root, dl_path, source=src_name, remote_id=str(resolved.get("id") or ""),
+                title=resolved.get("title") or q_used, tags=q_used, by_author=resolved.get("by") or "",
+                page_url=resolved.get("page") or "", source_url=resolved.get("url") or "",
+                search_query=q_used, media_type=mtype,
+            )
+            used_paths.add(os.path.abspath(dl_path))
+            if mtype == "video":
+                stats["video_matches"] += 1
+                stats["videos_downloaded"] += 1
+            else:
+                stats["image_fallbacks"] += 1
+                stats["images_downloaded"] += 1
+            iw = int((reg or {}).get("width") or resolved.get("w") or 0)
+            ih = int((reg or {}).get("height") or resolved.get("h") or 0)
+            v_dur = float(resolved.get("duration") or (reg or {}).get("duration") or seg_dur)
+            aw = _aspect_warn(iw, ih, q_used) if mtype == "image" else ""
+            if aw:
+                stats["warnings"].append(aw)
+            stats["source_log"].append({"keyword": q_used, "source": src_name, "type": mtype, "start": seg_start})
+            pl = {
+                "start": seg_start,
+                "dur": seg_dur,
+                "src_duration": v_dur,
+                "path": dl_path,
+                "keyword": q_used,
+                "source": src_name,
+                "media_type": mtype,
+                "w": iw,
+                "h": ih,
+                "ken_burns": (mtype == "image"),
+                "license_info": resolved.get("page") or "",
+                "aspect_warning": aw,
+            }
+            placements.append(pl)
+            if on_placement:
+                on_placement(pl)
+            continue
+
+        # Fallback: Neither video nor image resolved across all 5 layers
+        stats["failed_segments"] += 1
+        stats["failed_details"].append(f"{seg_start:.1f}s-{seg_start + seg_dur:.1f}s ({q_primary})")
+
+    if documentary_mode and used_remote_ids:
+        try:
+            import json as _rj
+            os.makedirs(fb_cache, exist_ok=True)
+            with open(recent_file, "w", encoding="utf-8") as fh:
+                _rj.dump(list(used_remote_ids)[-120:], fh)
+        except Exception:
+            pass
+    stats["clips_inserted"] = len(placements)
+    if on_progress:
+        on_progress(1.0, f"Done: {stats['video_matches']} video(s), {stats['image_fallbacks']} image(s), {stats['failed_segments']} missing")
+    return {"ok": True, "placements": placements, "stats": stats}
+
+
+class AutoBRollWorker(QThread):
+    """Non-blocking PySide6 worker running the 5-layer Auto B-Roll waterfall with live per-scene drops."""
+    progress = Signal(int, int, str)
+    asset_ready = Signal(dict)
+    finished_work = Signal(dict)
+    error = Signal(str)
+
+    def __init__(self, caps, raw_words=None, selected_idx=-1, root="", orient="portrait",
+                 pexels_key="", pixabay_key="", google_key="", google_cx="",
+                 max_slots=0, timeline_end=0.0, fill_gaps=True, documentary_mode=False, parent=None):
+        super().__init__(parent)
+        self._kw = dict(
+            caps=caps, raw_words=raw_words, selected_idx=selected_idx, root=root, orient=orient,
+            pexels_key=pexels_key, pixabay_key=pixabay_key, google_key=google_key, google_cx=google_cx,
+            max_slots=max_slots, timeline_end=timeline_end, fill_gaps=fill_gaps,
+            documentary_mode=bool(documentary_mode),
+        )
+        self._cancel = threading.Event()
+
+    def cancel(self):
+        self._cancel.set()
+
+    def is_cancelled(self):
+        return self._cancel.is_set()
+
+    def run(self):
+        try:
+            segs = build_visual_segments(
+                caps=self._kw["caps"], raw_words=self._kw["raw_words"],
+                selected_idx=self._kw["selected_idx"], max_slots=self._kw["max_slots"],
+                timeline_end=self._kw["timeline_end"], fill_gaps=self._kw["fill_gaps"],
+            )
+            tot = max(1, len(segs))
+
+            def _on_prog(frac, msg):
+                cur = min(tot, max(0, int(round(frac * tot))))
+                self.progress.emit(cur, tot, str(msg))
+
+            res = auto_find_and_fetch(
+                **self._kw,
+                cancel=self._cancel,
+                on_progress=_on_prog,
+                on_placement=lambda pl: self.asset_ready.emit(pl),
+            )
+            self.finished_work.emit(res)
+        except Exception as e:
+            self.error.emit(str(e))
+            self.finished_work.emit({"ok": False, "error": str(e)})

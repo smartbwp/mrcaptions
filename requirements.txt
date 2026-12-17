@@ -1,0 +1,14 @@
+faster-whisper==1.2.1
+ctranslate2==4.9.2
+PySide6-Essentials==6.12.1
+PySide6-Addons==6.12.1
+numpy
+huggingface_hub
+certifi
+requests
+ddgs
+g4f
+curl_cffi
+# optional, for NVIDIA GPU in dev (the portable app downloads these into gpu\ itself):
+# nvidia-cublas-cu12==12.9.2.10
+# nvidia-cudnn-cu12==9.29.0.40

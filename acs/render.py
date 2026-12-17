@@ -1,0 +1,548 @@
+"""Draws a caption with a template using Qt (HarfBuzz shaping: Urdu Nastaliq right-to-left, Hindi Devanagari).
+The same code draws the live preview, the template thumbnails and the burned-in export, so what you see is
+what you get."""
+import math
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen
+
+from . import emoji_data as ED
+from .assgen import resolve
+from .captions import script_of, text_of
+
+SCALE_ANIMS = ("pop", "bounce", "zoom")
+ANIM_LEN = {"pop": 0.16, "bounce": 0.24, "zoom": 0.18, "fade": 0.16, "slide": 0.18, "none": 0.0}
+WORD_POP = 0.09
+
+
+def _interp(keys, t):
+    if t <= keys[0][0]:
+        return keys[0][1]
+    for (t0, v0), (t1, v1) in zip(keys, keys[1:]):
+        if t <= t1:
+            k = (t - t0) / max(1e-6, t1 - t0)
+            return v0 + (v1 - v0) * k
+    return keys[-1][1]
+
+
+def anim_state(anim, a, H):
+    """(scale_x, scale_y, alpha, dy) a seconds after the caption appears."""
+    sx = sy = al = 1.0
+    dy = 0.0
+    if a < 0:
+        a = 0
+    if anim == "pop":
+        sx = sy = _interp([(0, .70), (.09, 1.08), (.16, 1.0)], a)
+    elif anim == "bounce":
+        sx = _interp([(0, .85), (.09, .96), (.17, 1.03), (.24, 1.0)], a)
+        sy = _interp([(0, .45), (.09, 1.18), (.17, .95), (.24, 1.0)], a)
+    elif anim == "zoom":
+        sx = sy = _interp([(0, 1.4), (.18, 1.0)], a)
+        al = _interp([(0, 0), (.10, 1)], a)
+    elif anim == "fade":
+        al = _interp([(0, 0), (.16, 1)], a)
+    elif anim == "slide":
+        dy = _interp([(0, H * 0.04), (.18, 0)], a)
+        al = _interp([(0, 0), (.12, 1)], a)
+    elif anim == "reveal_up":
+        dy = _interp([(0, H * 0.055), (.16, 0)], a)
+        al = _interp([(0, 0), (.14, 1)], a)
+        sx = sy = _interp([(0, .94), (.16, 1.0)], a)
+    elif anim == "jitter":
+        sx = sy = _interp([(0, .82), (.07, 1.06), (.14, 1.0)], a)
+        dy = math.sin(a * 38.0) * (H * 0.0045)
+    elif anim == "wave":
+        sx = 1.0 + 0.03 * math.sin(a * 6.5)
+        sy = 1.0 - 0.025 * math.sin(a * 6.5)
+        dy = math.sin(a * 5.2) * (H * 0.008)
+    return sx, sy, al, dy
+
+
+def font_boost(family):
+    """Nastaliq fonts have very tall line metrics: give them more size so they read like the others."""
+    f = (family or "").lower()
+    if "jameel" in f:
+        return 1.7
+    if "nastaliq" in f or "nastaleeq" in f:
+        return 1.75
+    if "naskh" in f:
+        return 1.15
+    return 1.05
+
+
+def qcolor(hexc, alpha=1.0):
+    c = QColor(hexc or "#FFFFFF")
+    c.setAlphaF(max(0.0, min(1.0, alpha)))
+    return c
+
+
+_ratio_cache = {}
+
+
+def make_font(family, size_px, bold, italic):
+    """Size like libass: the font's ascent+descent equals size_px."""
+    key = (family, bold, italic)
+    r = _ratio_cache.get(key)
+    if r is None:
+        f = QFont(family)
+        f.setPixelSize(100)
+        f.setBold(bold)
+        f.setItalic(italic)
+        fm = QFontMetricsF(f)
+        r = 100.0 / max(1.0, fm.ascent() + fm.descent())
+        _ratio_cache[key] = r
+    f = QFont(family)
+    f.setPixelSize(max(1, int(round(size_px * r))))
+    f.setBold(bold)
+    f.setItalic(italic)
+    f.setHintingPreference(QFont.PreferNoHinting)
+    return f
+
+
+def sub_times(st, cap):
+    """Times at which the picture changes state (used by the exporter)."""
+    mode = st["mode"]
+    ts = [cap["s"]]
+    if mode in ("word", "single", "reveal", "karaoke"):
+        ts += [w["s"] for w in cap["words"][1:] if cap["s"] < w["s"] < cap["e"]]
+    return ts
+
+
+def _is_emoji(t):
+    return ED.is_emoji_grapheme(t)
+
+
+def _lerp_color(c0: QColor, c1: QColor, u: float) -> QColor:
+    u = max(0.0, min(1.0, float(u)))
+    return QColor(
+        int(round(c0.red() + (c1.red() - c0.red()) * u)),
+        int(round(c0.green() + (c1.green() - c0.green()) * u)),
+        int(round(c0.blue() + (c1.blue() - c0.blue()) * u)),
+        int(round(c0.alpha() + (c1.alpha() - c0.alpha()) * u)),
+    )
+
+
+def _emoji_anim_state(em_cfg: dict, st: dict, cap: dict, t: float, size: float):
+    """Return (dx, dy, sx, sy, rot, alpha) for an emoji at timestamp t."""
+    s_t = float(cap.get("s", 0.0))
+    e_t = float(cap.get("e", s_t + 2.0))
+    delay = max(0.0, float(em_cfg.get("anim_delay", st.get("emoji_anim_delay", 0.0))))
+    lt = float(t) - s_t - delay
+    if lt < 0.0:
+        return 0.0, 0.0, 0.05, 0.05, 0.0, 0.0
+    rem = max(0.0, e_t - float(t))
+    dur = max(0.05, float(em_cfg.get("anim_dur", st.get("emoji_anim_dur", 0.28))))
+    spd = max(0.2, min(4.0, float(em_cfg.get("anim_speed", st.get("emoji_anim_speed", 1.0)))))
+    inten = max(0.1, min(2.0, float(em_cfg.get("anim_intensity", st.get("emoji_anim_intensity", 1.0)))))
+    ease = str(em_cfg.get("anim_ease", st.get("emoji_anim_ease", "ease_out")))
+    ent = str(em_cfg.get("anim", st.get("emoji_anim", "pop")))
+    ext = str(em_cfg.get("exit_anim", st.get("emoji_exit", "fade")))
+    lp = str(em_cfg.get("loop_anim", st.get("emoji_loop", "none")))
+    lp_on = bool(em_cfg.get("anim_loop", st.get("emoji_anim_loop", True)))
+
+    def _ease(u):
+        u = max(0.0, min(1.0, u))
+        if ease == "linear":
+            return u
+        if ease == "ease_in":
+            return u * u * u
+        if ease == "ease_in_out":
+            return 4 * u * u * u if u < 0.5 else 1.0 - pow(-2 * u + 2, 3) / 2.0
+        return 1.0 - pow(1.0 - u, 3)
+
+    dx = dy = rot = 0.0
+    sx = sy = al = 1.0
+
+    if ent != "none" and lt < dur:
+        p = _ease(lt / dur)
+        inv = 1.0 - p
+        if ent == "fade":
+            al *= p
+        elif ent == "zoom":
+            sc = max(0.05, 0.2 + 0.8 * p)
+            sx *= sc; sy *= sc; al *= p
+        elif ent == "pop":
+            raw = lt / dur
+            sc = (1.0 + 0.22 * inten * math.sin(raw * math.pi)) * (0.80 + 0.20 * p)
+            sx *= sc; sy *= sc; al *= min(1.0, 0.80 + p * 0.35)
+        elif ent == "bounce":
+            raw = lt / dur
+            sc = max(0.25, 1.0 - abs(math.cos(raw * math.pi * 2.5)) * (1.0 - raw) * 0.65 * inten)
+            sx *= sc; sy *= sc; al *= min(1.0, 0.30 + raw * 1.5)
+        elif ent == "slide":
+            dy += inv * size * 0.65 * inten
+            al *= min(1.0, 0.25 + p * 1.1)
+        elif ent == "rotate":
+            rot -= inv * 180.0 * inten
+            sc = max(0.25, 0.4 + 0.6 * p)
+            sx *= sc; sy *= sc; al *= min(1.0, 0.25 + p * 0.9)
+        elif ent == "elastic":
+            raw = lt / dur
+            sc = max(0.25, 1.0 - pow(2.0, -7.0 * raw) * math.cos(raw * math.pi * 4.0) * 0.7 * inten)
+            sx *= sc; sy *= sc; al *= min(1.0, 0.30 + raw * 1.8)
+
+    if ext != "none" and rem < dur:
+        p = _ease(1.0 - rem / dur)
+        if ext == "fade":
+            al *= max(0.0, 1.0 - p)
+        elif ext in ("zoom", "shrink"):
+            sc = max(0.02, 1.0 - (0.95 if ext == "shrink" else 0.75) * p)
+            sx *= sc; sy *= sc; al *= max(0.0, 1.0 - p)
+        elif ext == "slide":
+            dy += p * size * 0.65 * inten
+            al *= max(0.0, 1.0 - p)
+        elif ext == "rotate":
+            rot += p * 180.0 * inten
+            sc = max(0.05, 1.0 - 0.7 * p)
+            sx *= sc; sy *= sc; al *= max(0.0, 1.0 - p)
+
+    if lp_on and lp != "none":
+        ang = lt * spd * 2.0 * math.pi
+        if lp == "pulse":
+            sc = 1.0 + 0.10 * inten * math.sin(ang)
+            sx *= sc; sy *= sc
+        elif lp == "bounce":
+            dy -= abs(math.sin(ang)) * size * 0.25 * inten
+        elif lp == "shake":
+            dx += math.sin(ang * 3.0) * size * 0.12 * inten
+            rot += math.cos(ang * 3.0) * 6.0 * inten
+        elif lp == "swing":
+            rot += math.sin(ang) * 14.0 * inten
+        elif lp == "wobble":
+            dx += math.sin(ang) * size * 0.14 * inten
+            rot += math.sin(ang * 2.0) * 8.0 * inten
+        elif lp == "spin":
+            rot += (lt * spd * 360.0) % 360.0
+        elif lp == "float":
+            dy += math.sin(ang * 0.7) * size * 0.18 * inten
+        elif lp == "heartbeat":
+            ph = (lt * spd) % 1.0
+            sc = 1.0 + 0.16 * inten * max(0.0, math.sin(ph * 4.0 * math.pi) * (1.0 if ph < 0.5 else 0.2))
+            sx *= sc; sy *= sc
+
+    return dx, dy, sx, sy, rot, al
+
+
+def draw_caption(p, st, cap, t, W, H):
+    """Draw caption `cap` at time t on painter p, in a W x H video coordinate system.
+    st = resolve(template, options)."""
+    words = cap["words"]
+    if not words or not (cap["s"] <= t < cap["e"]):
+        return
+    line_script = script_of(text_of(cap))
+    rtl = line_script == "ar"
+    mode = st["mode"]
+    karaoke_rtl = False
+    if mode == "karaoke" and rtl:
+        karaoke_rtl = True
+    size = st["size"] * min(W, H) * (st.get("ar_boost", 1.0) * font_boost(st["font_ar"]) if rtl else 1.0)
+    if H > W:
+        size *= 1.2  # vertical shorts: a bit bigger, like CapCut
+
+    # which word is being spoken
+    k = 0
+    for j, w in enumerate(words):
+        if w["s"] <= t:
+            k = j
+    if mode == "single":
+        show = [k]
+        a = t - (cap["s"] if k == 0 else words[k]["s"])
+    else:
+        show = list(range(len(words)))
+        a = t - cap["s"]
+    sx, sy, alpha, dy = anim_state(st["anim"], a, H)
+    if mode == "word" or mode == "single":
+        pass
+
+    hs = float(st.get("hi_scale", 1.0))
+    hi_anim = str(st.get("hi_anim") or "instant")
+    word_hi_on = bool(st.get("word_highlight", True))
+    ls_px = float(st.get("letter_spacing", 0.0)) * size * 0.05
+    ws_mul = max(0.4, min(2.5, float(st.get("word_spacing", 1.0))))
+    toks = []
+    for j in show:
+        w = words[j]
+        sc = script_of(w["t"])
+        txt = w["t"].upper() if (st["upper"] and sc == "latin") else w["t"]
+        fam = {"ar": st["font_ar"], "hi": st["font_hi"]}.get(sc, st["font"])
+        bold = st["bold"] and sc != "ar"  # Nastaliq has no real bold, fake bold looks bad
+        font = make_font(fam, size, bold, st["italic"] and sc == "latin")
+        if ls_px:
+            font.setLetterSpacing(QFont.AbsoluteSpacing, ls_px)
+        scale = 1.0
+        if word_hi_on and mode == "word" and j == k:
+            if hi_anim == "scale" or (hs != 1.0 and hi_anim != "underline"):
+                scale = max(hs, 1.12 if hi_anim == "scale" else hs)
+            if hi_anim == "pop" or (st["anim"] in SCALE_ANIMS and k > 0 and hi_anim not in ("instant", "smooth", "underline")):
+                aw = t - words[k]["s"]
+                if aw < WORD_POP:
+                    scale = max(scale, hs) + 0.12 * (1 - aw / WORD_POP)
+        emo = _is_emoji(txt)
+        if emo:
+            font = make_font("Segoe UI Emoji", size * 0.9, False, False)
+        fm = QFontMetricsF(font)
+        tok_w = (size * 0.95 if emo else fm.horizontalAdvance(txt)) * scale
+        toks.append(dict(j=j, txt=txt, font=font, fm=fm, scale=scale, emoji=emo,
+                         w=tok_w, asc=fm.ascent() * scale,
+                         desc=fm.descent() * scale))
+    if not toks:
+        return
+    space = QFontMetricsF(make_font(st["font"], size, st["bold"], False)).horizontalAdvance(" ") * 0.9 * ws_mul
+
+    # wrap into lines (logical order), honoring max_words_line, max_lines & cap_width
+    maxw = W * max(0.35, min(0.96, float(st.get("cap_width", 0.88))))
+    max_wpl = int(st.get("max_words_line", 0) or 0)
+    max_lns = int(st.get("max_lines", 0) or 0)
+    lines, cur, cw = [], [], 0.0
+    for tk in toks:
+        add = tk["w"] + (space if cur else 0)
+        hit_words = (max_wpl > 0 and len(cur) >= max_wpl)
+        if cur and (cw + add > maxw or hit_words):
+            if max_lns > 0 and len(lines) >= max_lns - 1:
+                cur.append(tk)
+                cw += add
+                continue
+            lines.append(cur)
+            cur, cw = [], 0.0
+            add = tk["w"]
+        cur.append(tk)
+        cw += add
+    if cur:
+        lines.append(cur)
+
+    pad = size * 0.22 if st.get("box") else 0.0
+    line_info = []
+    for ln in lines:
+        lw = sum(x["w"] for x in ln) + space * (len(ln) - 1)
+        asc = max(x["asc"] for x in ln)
+        desc = max(x["desc"] for x in ln)
+        line_info.append((ln, lw, asc, desc))
+    gap = size * max(0.0, float(st.get("line_spacing", 0.08)))
+    block_h = sum(a_ + d_ for _, _, a_, d_ in line_info) + gap * (len(lines) - 1) + 2 * pad
+
+    block_w = max(lw for _, lw, _, _ in line_info) + (pad * 2.8 if pad else 0)
+    halign = st.get("halign") or "center"
+    y_off = st.get("y_off", 0.0) * H
+    if st.get("cx") is not None and st.get("cy") is not None:
+        # moved by the user with the mouse: (cx, cy) = centre of the caption block, 0..1 of the video
+        top = st["cy"] * H - block_h / 2
+        anchor_y = st["cy"] * H
+        left = st["cx"] * W - block_w / 2
+    else:
+        if st["pos"] == "top":
+            top = H * 0.08 + y_off
+            anchor_y = top
+        elif st["pos"] == "middle":
+            top = H * 0.5 - block_h / 2 - y_off
+            anchor_y = H * 0.5 - y_off
+        else:
+            top = H * 0.91 - block_h - y_off
+            anchor_y = H * 0.91 - y_off
+        margin = W * 0.06
+        left = margin if halign == "left" else (W - margin - block_w if halign == "right" else (W - block_w) / 2)
+    cx = left + block_w / 2
+    inner = left + (pad * 1.4 if pad else 0)
+    inner_w = block_w - (pad * 2.8 if pad else 0)
+
+    def line_x(lw):
+        if halign == "left":
+            return inner
+        if halign == "right":
+            return inner + inner_w - lw
+        return inner + (inner_w - lw) / 2
+
+    p.save()
+    p.setRenderHint(QPainter.Antialiasing, True)
+    p.setRenderHint(QPainter.TextAntialiasing, True)
+    p.setOpacity(p.opacity() * alpha)
+    p.translate(cx, anchor_y + dy)
+    p.scale(sx, sy)
+    p.translate(-cx, -anchor_y)
+
+    ow = st["ow"] * size
+    out_pen = QPen(qcolor(st["outline"]), max(0.0, ow * 2), Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+    glow = st.get("glow") and not st.get("box")
+    y = top + pad
+    active_word_rect = None
+    for ln, lw, asc, desc in line_info:
+        base = y + asc
+        if st.get("box"):
+            r = QRectF(line_x(lw) - pad * 1.4, y - pad, lw + pad * 2.8, asc + desc + pad * 2)
+            p.setPen(Qt.NoPen)
+            p.setBrush(qcolor(st["box"], st["ba"]))
+            p.drawRoundedRect(r, size * 0.18, size * 0.18)
+        order = list(reversed(ln)) if rtl else ln
+        x = line_x(lw)
+        for tk in order:
+            path = QPainterPath()
+            path.addText(QPointF(0, 0), tk["font"], tk["txt"])
+            sc = tk["scale"]
+            # word scaled around its own baseline centre (like libass \fscx)
+            ox = x
+            if tk["j"] == k:
+                active_word_rect = QRectF(ox, y, tk["w"], asc + desc)
+            p.save()
+            p.translate(ox, base)
+            p.scale(sc, sc)
+            if st.get("skew"):
+                p.shear(float(st["skew"]), 0.0)  # leaning "italic" for fonts without one (Anton, Bebas)
+            hidden = mode == "reveal" and tk["j"] > k
+            use_box_hi = (st.get("hi_box") or hi_anim == "box") and word_hi_on and mode == "word" and tk["j"] == k
+            if use_box_hi and not hidden and not tk.get("emoji"):
+                fm = tk["fm"]
+                bp = size * 0.13
+                p.setPen(Qt.NoPen)
+                p.setBrush(qcolor(st.get("hi_box") or st["hi"], 0.85 if hi_anim == "box" and not st.get("hi_box") else 1.0))
+                p.drawRoundedRect(QRectF(-bp, -fm.ascent() * 0.9 - bp * 0.35, fm.horizontalAdvance(tk["txt"]) + 2 * bp,
+                                         fm.ascent() * 0.9 + fm.descent() * 0.8 + bp * 0.7), size * 0.16, size * 0.16)
+            if tk.get("emoji"):
+                if not hidden:
+                    em_px = max(14, int(round(size * 0.95)))
+                    em_im = ED.render_emoji_image(tk["txt"], em_px)
+                    p.drawImage(QRectF(0, -size * 0.82, size * 0.95, size * 0.95), em_im)
+            elif not hidden:
+                _paint_word(p, st, path, tk, k, size, ow, out_pen, glow, mode, t, words, karaoke_rtl)
+                if word_hi_on and hi_anim == "underline" and mode == "word" and tk["j"] == k:
+                    p.setPen(Qt.NoPen)
+                    p.setBrush(qcolor(st["hi"], 1.0))
+                    p.drawRoundedRect(QRectF(0, size * 0.10, tk["fm"].horizontalAdvance(tk["txt"]), max(2.0, size * 0.08)), 2.0, 2.0)
+            p.restore()
+            x += tk["w"] + space
+        y += asc + desc + gap
+    p.restore()
+
+    # Render separate animated emojis attached to caption (template-driven or manually added)
+    cap_emojis = cap.get("emojis") or []
+    if cap_emojis and (bool(st.get("emoji", False)) or bool(cap.get("manual_emojis"))):
+        epos = str(st.get("emoji_pos") or "after")
+        esize_mul = max(0.3, min(3.0, float(st.get("emoji_size", 1.0))))
+        egap = size * float(st.get("emoji_spacing", 0.25))
+        e_dim = size * 1.28 * esize_mul
+        count = len(cap_emojis)
+        total_ew = count * e_dim + max(0, count - 1) * egap * 0.6
+        for ei, em_cfg in enumerate(cap_emojis):
+            ech = em_cfg.get("char") or ""
+            if not ech:
+                continue
+            em_s = e_dim * float(em_cfg.get("size", 1.0))
+            if epos == "before":
+                ex = left - egap - total_ew + ei * (e_dim + egap * 0.6) + em_s * 0.5
+                ey = top + block_h * 0.5
+            elif epos == "above":
+                ex = left + block_w * 0.5 - total_ew * 0.5 + ei * (e_dim + egap * 0.6) + em_s * 0.5
+                ey = max(em_s * 0.55, top - egap - em_s * 0.5)
+            elif epos == "below":
+                ex = left + block_w * 0.5 - total_ew * 0.5 + ei * (e_dim + egap * 0.6) + em_s * 0.5
+                ey = min(H - em_s * 0.55, top + block_h + egap + em_s * 0.5)
+            elif epos == "active_word" and active_word_rect is not None:
+                ex = min(W - em_s * 0.55, active_word_rect.center().x() + (ei - (count - 1) * 0.5) * (e_dim * 0.85))
+                ey = max(em_s * 0.55, active_word_rect.top() - egap * 0.6 - em_s * 0.45)
+            elif epos == "custom":
+                ex = float(em_cfg.get("x", st.get("emoji_x", 0.5))) * W + ei * (e_dim + egap * 0.5)
+                ey = float(em_cfg.get("y", st.get("emoji_y", 0.5))) * H
+            else:  # after (default) — keep tightly beside the scaled caption block
+                vis_right = cx + (block_w * 0.5) * sx
+                ex = min(W - em_s * 0.55, vis_right + egap + ei * (e_dim + egap * 0.6) + em_s * 0.5)
+                ey = top + block_h * 0.5
+
+            dx, dy, esx, esy, erot, eal = _emoji_anim_state(em_cfg, st, cap, t, em_s)
+            op = max(0.0, min(1.0, float(em_cfg.get("opacity", st.get("emoji_opacity", 1.0))) * eal))
+            if op <= 0.01:
+                continue
+            em_im = ED.render_emoji_image(ech, int(round(em_s)))
+            p.save()
+            p.setRenderHint(QPainter.SmoothPixmapTransform, True)
+            p.setOpacity(p.opacity() * op)
+            p.translate(ex + dx, ey + dy)
+            total_rot = float(em_cfg.get("rot", st.get("emoji_rot", 0.0))) + erot
+            if abs(total_rot) > 0.1:
+                p.rotate(total_rot)
+            p.scale(esx, esy)
+            p.drawImage(QRectF(-em_s * 0.5, -em_s * 0.5, em_s, em_s), em_im)
+            p.restore()
+
+    return QRectF(left, top, block_w, block_h)  # where the caption sits (video coordinates), for mouse dragging
+
+
+def _paint_word(p, st, path, tk, k, size, ow, out_pen, glow, mode, t, words, karaoke_rtl):
+    j = tk["j"]
+    on_pill = bool(st.get("hi_box")) and mode == "word" and j == k
+    if glow and not on_pill:
+        g = st["gw"] * size
+        for wdt, al in ((2.2, 0.10), (1.5, 0.16), (0.9, 0.25)):
+            p.strokePath(path, QPen(qcolor(st["glow"], al), g * wdt, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    if st.get("shadow") and not st.get("box") and not on_pill:
+        d = st["sd"] * size
+        sp = path.translated(d, d)
+        if ow > 0:
+            p.strokePath(sp, QPen(qcolor(st["shadow"], st["sa"]), ow * 2, Qt.SolidLine, Qt.RoundCap,
+                                  Qt.RoundJoin))
+        p.fillPath(sp, qcolor(st["shadow"], st["sa"]))
+    if ow > 0 and not st.get("box") and not on_pill:
+        p.strokePath(path, out_pen)
+    fa = st["fill_alpha"]
+    col = st["color"]
+    word_hi_on = bool(st.get("word_highlight", True))
+    hi_anim = str(st.get("hi_anim") or "instant")
+    if words[j].get("kw") and mode != "karaoke" and not on_pill:  # keyword: its own colour
+        col = st.get("kw_color") or (st["hi"] if st["hi"].lower() != st["color"].lower() else "#FFD400")
+        fa = max(fa, 1.0)
+    if word_hi_on and mode == "word" and j == k:
+        if hi_anim == "smooth":
+            aw = max(0.0, t - words[k]["s"])
+            u = min(1.0, aw / 0.09)
+            c_out = _lerp_color(qcolor(col, max(fa, 0.01)), qcolor(st["hi"], 1.0), u)
+            p.fillPath(path, c_out)
+            return
+        col = st["hi"]
+        fa = max(fa, 1.0) if st["fill_alpha"] == 0 else fa
+    if mode == "karaoke" and not karaoke_rtl:
+        w = words[j]
+        frac = 1.0 if t >= w["e"] else (0.0 if t < w["s"] else (t - w["s"]) / max(0.01, w["e"] - w["s"]))
+        p.fillPath(path, qcolor(col, fa))
+        if frac > 0:
+            br = path.boundingRect()
+            p.save()
+            p.setClipRect(QRectF(br.left() - 2, br.top() - size, (br.width() + 4) * frac, br.height() + size * 2))
+            p.fillPath(path, qcolor(st["hi"], 1.0))
+            p.restore()
+        return
+    if mode == "karaoke" and karaoke_rtl and t >= words[j]["s"]:
+        col = st["hi"]
+    if fa > 0:
+        p.fillPath(path, qcolor(col, fa))
+    elif mode == "word" and j == k:
+        p.fillPath(path, qcolor(st["hi"], 1.0))
+
+
+def anim_windows(st, cap):
+    """[(start, end)] periods inside a caption where the picture moves (needs frame-by-frame export)."""
+    out = []
+    al = ANIM_LEN.get(st["anim"], 0)
+    mode = st["mode"]
+    if mode == "single":
+        for j, w in enumerate(cap["words"]):
+            s = cap["s"] if j == 0 else w["s"]
+            out.append((s, s + al))
+    else:
+        out.append((cap["s"], cap["s"] + al))
+    if mode == "word" and st["anim"] in SCALE_ANIMS and st["hi_scale"] != 1.0:
+        for w in cap["words"][1:]:
+            out.append((w["s"], w["s"] + WORD_POP))
+    if mode == "word" and st.get("hi_anim") == "smooth":
+        for w in cap["words"]:
+            out.append((w["s"], w["s"] + 0.10))
+    if cap.get("emojis"):
+        edur = float(st.get("emoji_anim_dur", 0.28))
+        if (st.get("emoji_loop") or "none") != "none" and st.get("emoji_anim_loop", True):
+            out.append((cap["s"], cap["e"]))
+        else:
+            if (st.get("emoji_anim") or "none") != "none":
+                out.append((cap["s"], cap["s"] + edur))
+            if (st.get("emoji_exit") or "none") != "none":
+                out.append((cap["e"] - edur, cap["e"]))
+    if mode == "karaoke":
+        out.append((cap["s"], cap["e"]))  # continuous fill
+    return [(a, min(b, cap["e"])) for a, b in out if b > a]
+
+
+__all__ = ["draw_caption", "resolve", "anim_windows", "sub_times", "make_font", "qcolor"]
