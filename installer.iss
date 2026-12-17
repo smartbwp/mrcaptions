@@ -35,6 +35,7 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 [Files]
 Source: "dist\MrCaptions\MrCaptions.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "dist\MrCaptions\README.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "dist\MrCaptions\LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "dist\MrCaptions\_internal\*"; DestDir: "{app}\_internal"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "installed.txt"; DestDir: "{app}"; Flags: ignoreversion
 ; the two small speech models come with the app, so captions work at once (no download)
