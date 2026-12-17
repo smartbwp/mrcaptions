@@ -7477,6 +7477,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         self.tl_info_lbl.setText("Duration: %dm %02ds  |  Selected: %s  |  Clips: %d" % (dm, ds, sel_txt, nclips))
 
     def _shortcuts(self):
+        self._nav_shortcuts = []
         for key, fn in (("Space", self.toggle_play), ("Ctrl+Z", self.undo), ("Ctrl+Y", self.redo),
                         ("Ctrl+Shift+Z", self.redo), ("Delete", self.delete_any), ("Ctrl+B", self.split_any),
                         ("Ctrl+C", self.copy_clip), ("Ctrl+X", self.cut_clip), ("Ctrl+V", self.paste_clip),
@@ -7491,10 +7492,45 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
                         ("M", self.add_marker), ("Ctrl+G", self.group_clips), ("Ctrl+Shift+G", self.ungroup_clips),
                         ("Ctrl+Alt+C", lambda: self.copy_attrs()), ("Ctrl+Alt+V", self.paste_attrs),
                         ("Alt+K", self.toggle_kf_graph), ("Ctrl+J", self.match_cut),
-                        ("Left", lambda: self.seek(self.cur_t() - 1)), ("Right", lambda: self.seek(self.cur_t() + 1))):
+                        ("Left", lambda: self.step_frames(-1)), ("Right", lambda: self.step_frames(1)),
+                        ("Shift+Left", lambda: self.seek(max(0.0, self.cur_t() - 1))),
+                        ("Shift+Right", lambda: self.seek(min(self.duration(), self.cur_t() + 1))),
+                        ("Up", lambda: self.jump_edit(-1)), ("Down", lambda: self.jump_edit(1)),
+                        ("Home", lambda: self.seek(0.0)), ("End", lambda: self.seek(self.duration()))):
             s = QShortcut(QKeySequence(key), self)
             s.setContext(Qt.WindowShortcut)
             s.activated.connect(lambda fn=fn: None if self._typing() else fn())
+            if key in self._NAV_KEYS:
+                self._nav_shortcuts.append(s)
+        QApplication.instance().focusChanged.connect(self._nav_keys_focus)
+
+    # keys that lists, sliders, combo boxes and text boxes use themselves: while one of them has the focus these
+    # shortcuts stand aside (they used to swallow the arrow / Delete keys there)
+    _NAV_KEYS = ("Left", "Right", "Shift+Left", "Shift+Right", "Up", "Down", "Home", "End", "Delete", "Backspace")
+
+    def _nav_keys_focus(self, _old, new):
+        from PySide6.QtWidgets import QAbstractItemView, QAbstractSlider, QAbstractSpinBox, QComboBox, QTextEdit
+        busy = isinstance(new, (QAbstractItemView, QAbstractSlider, QAbstractSpinBox, QComboBox, QTextEdit,
+                                QLineEdit, QPlainTextEdit))
+        for s in getattr(self, "_nav_shortcuts", []):
+            s.setEnabled(not busy)
+
+    def step_frames(self, n):
+        """Left / Right: one frame back / forward (Shift: one second), like other editors."""
+        fps = max(1.0, float(getattr(self.tl, "fps", 30.0) or 30.0))
+        f = round(self.cur_t() * fps) + n
+        self.seek(max(0.0, min(self.duration(), f / fps)))
+
+    def jump_edit(self, d):
+        """Up / Down: the playhead jumps to the previous / next cut on the timeline (clip and caption edges)."""
+        t = self.cur_t()
+        pts = sorted({round(p, 3) for p in self.tl._snap_points()[1:] if 0.0 <= p <= self.duration()} | {0.0, round(self.duration(), 3)})
+        if d < 0:
+            cand = [p for p in pts if p < t - 1e-3]
+            self.seek(cand[-1] if cand else 0.0)
+        else:
+            cand = [p for p in pts if p > t + 1e-3]
+            self.seek(cand[0] if cand else self.duration())
 
     def _typing(self):
         w = self.focusWidget()
@@ -8358,6 +8394,9 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
                 k = Q.split_audio_at(self.aclips, sel_i, t)
             else:
                 k = Q.split_audio(self.aclips, t)
+            if k < 0 and self.clips:  # the picked clip is not under the playhead: cut the main track there
+                k = Q.split(self.clips, t)
+                kind = "v"
         elif not self.clips and self.aclips:
             k = Q.split_audio(self.aclips, t)
             kind = "a"

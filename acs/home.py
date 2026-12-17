@@ -476,8 +476,10 @@ class HomePage(QWidget):
         pv.addWidget(self.grid, 1)
 
         del_sc = QShortcut(QKeySequence(Qt.Key_Delete), self.grid)
-        del_sc.activated.connect(self._delete_selected_card)
+        del_sc.setContext(Qt.WidgetWithChildrenShortcut)  # only while the project grid has focus: the
+        del_sc.activated.connect(self._delete_selected_card)  # editor's own Delete / Ctrl+A must not clash
         all_sc = QShortcut(QKeySequence.SelectAll, self.grid)
+        all_sc.setContext(Qt.WidgetWithChildrenShortcut)
         all_sc.activated.connect(lambda: self.select_all_projects(True))
 
         self.empty = QLabel(tr("no_projects"))

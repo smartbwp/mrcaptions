@@ -1871,7 +1871,7 @@ class Timeline(QWidget):
         for a in self.aclips:
             if a is skip or (isinstance(skip, (set, frozenset)) and id(a) in skip):
                 continue
-            pts += [a.get("start", 0.0), a.get("start", 0.0) + (a["out"] - a["in"])]
+            pts += [a.get("start", 0.0), a.get("start", 0.0) + Q_dur(a)]
         for c in self.caps:
             pts += [c["s"], c["e"]]
         sts = self._starts()
@@ -1990,7 +1990,7 @@ class Timeline(QWidget):
         if kind == "c":
             return QRectF(self.x_of(o["s"]), self.CAP_Y, max(2.0, (o["e"] - o["s"]) * self.pps), self.CAP_H)
         if kind == "v":
-            return QRectF(x0, self.VID_Y, max(2.0, (o["out"] - o["in"]) * self.pps), self.AUD_Y + self.AUD_H - self.VID_Y)
+            return QRectF(x0, self.VID_Y, max(2.0, Q_dur(o) * self.pps), self.AUD_Y + self.AUD_H - self.VID_Y)
         w = max(4.0, Q_dur(o) * self.pps)
         xa = self.x_of(o["start"])
         if o.get("vt"):
@@ -3007,6 +3007,21 @@ class Timeline(QWidget):
     def _near_head(self, pos):
         return abs(pos.x() - self.x_of(self.t)) <= 7 or pos.y() <= self.RULER
 
+    def _head_grab(self, pos):
+        """Would a press here grab the playhead? Always on the ruler; on a track only near the line, never on a
+        clip's / caption's trim edge, and over a clip / caption body only right on the line (4 px), so a press
+        next to the playhead on a clip still drags that clip."""
+        if pos.y() <= self.RULER:
+            return True
+        if not self._near_head(pos):
+            return False
+        cp, tp = self._hit_clip(pos)[2], self._hit(pos)[1]
+        if cp in ("l", "r") or tp in ("l", "r"):
+            return False
+        if cp == "m" or tp == "m":
+            return abs(pos.x() - self.x_of(self.t)) <= 4
+        return True
+
     def mousePressEvent(self, e):
         if self.duration <= 0 and not self.clips and not self.aclips:
             return
@@ -3027,9 +3042,7 @@ class Timeline(QWidget):
         kind, it, part = self._hit_item(pos) if pos.y() > self.RULER else (None, None, None)
         # grab the playhead (or the ruler) and drag it. Over a clip or caption the playhead still wins, unless the
         # press is on that clip's / caption's trim edge (so edges stay trimmable where the playhead stands)
-        if it is None and self._near_head(pos) and (pos.y() <= self.RULER or
-                                                     (self._hit_clip(pos)[2] in (None, "m") and
-                                                      self._hit(pos)[1] in (None, "m"))):
+        if it is None and self._head_grab(pos):
             self.scrub = True
             self.setCursor(Qt.SizeHorCursor)
             self.seek.emit(min(self.duration, self.snap_point(self.t_of(pos.x()))))
@@ -3059,8 +3072,6 @@ class Timeline(QWidget):
                               lane=(self.below_lanes.get(id(it), 0) if it.get("below_cap") else self.lanes.get(id(it), 0)),
                               below_cap=bool(it.get("below_cap")), vtrack=it.get("vtrack"),
                               orig_lane=it.get("lane"), orig_vtrack=it.get("vtrack"), moved=False)
-            if part == "m":
-                self.seek.emit(max(a, min(self.t_of(pos.x()), b - 0.01)))
             self.update()
             return
         self.isel = None
@@ -3080,8 +3091,6 @@ class Timeline(QWidget):
             self.drag = dict(i=i, part=part, x=pos.x(), y=pos.y(), s=c["s"], e=c["e"],
                              word_idx=self._word_at_x(c, pos.x()), orig_lane=c.get("lane"),
                              to_lane=None, extract_word=False, moved=False)
-            if part == "m":
-                self.seek.emit(max(c["s"], min(self.t_of(pos.x()), c["e"] - 0.01)))
             self.update()
             return
         ah = self._hit_audio(pos) if self.mode == "select" and not (
@@ -3159,8 +3168,6 @@ class Timeline(QWidget):
                 if cgroup:
                     self.cdrag["cgroup"] = cgroup
                 self.cdrag["dup"] = False
-            if part == "m":
-                self.seek.emit(min(self.duration, self.t_of(pos.x())))
         else:
             add = bool(mods & (Qt.ControlModifier | Qt.ShiftModifier))
             # an empty spot: drag a box to mark several items (CapCut); a plain click moves the playhead there
@@ -3376,7 +3383,7 @@ class Timeline(QWidget):
             if it0 is not None:
                 self.setCursor(Qt.SizeHorCursor if part0 in ("l", "r") else Qt.OpenHandCursor)
                 return
-            if self._near_head(pos):
+            if self._head_grab(pos):
                 self.setCursor(Qt.SizeHorCursor)
                 return
             i, part = self._hit(pos)
@@ -3683,7 +3690,7 @@ class Timeline(QWidget):
                     else:
                         ins_i = len(self.clips)
                         for k, cc in enumerate(self.clips):
-                            mid = self.x_of(sts[k] + (cc["out"] - cc["in"]) / 2)
+                            mid = self.x_of(sts[k] + Q_dur(cc) / 2)
                             if pos.x() < mid:
                                 ins_i = k
                                 break
@@ -3708,9 +3715,9 @@ class Timeline(QWidget):
                     self.update()
                     return
                 sts = self._starts()
-                ins_i, ins_x = len(self.clips), self.x_of(sum(x["out"] - x["in"] for x in self.clips))
+                ins_i, ins_x = len(self.clips), self.x_of(sum(Q_dur(x) for x in self.clips))
                 for k, cc in enumerate(self.clips):
-                    mid = self.x_of(sts[k] + (cc["out"] - cc["in"]) / 2)
+                    mid = self.x_of(sts[k] + Q_dur(cc) / 2)
                     if pos.x() < mid:
                         ins_i, ins_x = k, self.x_of(sts[k])
                         break
@@ -3734,7 +3741,7 @@ class Timeline(QWidget):
                     C.retime(cp_, s0 + delta, e0 + delta)
             elif d["part"] == "m":
                 self.setCursor(Qt.ClosedHandCursor)
-                a["start"] = max(0.0, self.snap_move(d["start"] + dt, a["out"] - a["in"], a))
+                a["start"] = max(0.0, self.snap_move(d["start"] + dt, Q_dur(a), a))
                 if a.get("vt"):  # up / down to another video track (the empty top row = a new track)
                     row = self._row(pos.y())
                     d["to"], d["ins"], d["ins_i"] = None, None, None
