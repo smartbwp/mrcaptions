@@ -23,7 +23,7 @@ $out = "dist\MrCaptions"
 foreach ($d in "fonts", "bin", "licenses", "assets") { Copy-Item $d "$out\_internal\$d" -Recurse -Force }
 Copy-Item app.ico "$out\_internal\" -Force
 Copy-Item README.md "$out\" -Force
-Copy-Item LICENSE "$out\LICENSE.txt" -Force  # GPL-3.0: the license goes with every copy
+Copy-Item LICENSE "$out\LICENSE.txt" -Force  # the license goes with every copy
 New-Item -ItemType Directory -Force "$out\models" | Out-Null
 if ($WithModel) { Copy-Item "models\$WithModel" "$out\models\$WithModel" -Recurse -Force }
 if ($WithGpu -and (Test-Path gpu)) { Copy-Item gpu "$out\gpu" -Recurse -Force }

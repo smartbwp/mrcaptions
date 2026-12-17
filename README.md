@@ -121,24 +121,15 @@ github.com), country and city (looked up by PostHog from the connection, no exac
 and error reports. It never sends your videos, captions, script text, files or name. Turn it off any time in
 **About > Send anonymous usage stats**.
 
-## License
+## Contributing & Source-Available License
 
-MrCaptions is free software, released under the **GNU General Public License v3.0** ([LICENSE](LICENSE)).
-Copyright (c) 2026 Saeed Bwp (https://www.youtube.com/@SaeedBwp).
+MrCaptions source code is publicly available on GitHub (`https://github.com/smartbwp/mrcaptions`) so developers and creators can contribute **new features, bug fixes, theme upgrades, and issue fixes** via Pull Requests. See [CONTRIBUTING.md](CONTRIBUTING.md) to get started.
 
-You may use, study, share and change it. Anyone who shares MrCaptions or a modified version, free or paid,
-must share it under the same GPL-3.0 license, with its full source code, and keep the copyright notices.
-That keeps MrCaptions and every copy of it open and free for everyone.
-
-**Name and logo:** the GPL covers the code only. The name **MrCaptions** and its logo belong to Saeed Bwp
-and are not licensed under the GPL. A modified version shared by someone else must use its own name and logo,
-so people can tell it apart from the official MrCaptions.
-
-## Contributing
-
-Pull Requests with new features, bug fixes, theme upgrades and issue fixes are welcome on
-[github.com/smartbwp/mrcaptions](https://github.com/smartbwp/mrcaptions). See [CONTRIBUTING.md](CONTRIBUTING.md) to get started.
+> **Important Legal & Brand Protection Notice ([LICENSE](LICENSE)):**
+> - **MrCaptions**, its **name, logo, branding, credits, and About Us** are the exclusive property of **Saeed Bwp** and **must not** be changed, removed, or replaced.
+> - Contributions are permitted **only on this official GitHub repository** (`https://github.com/smartbwp/mrcaptions`).
+> - **Cloning, rebranding, or redistributing** MrCaptions on any other website or platform without prior written permission from **Saeed Bwp** is **strictly prohibited and illegal**.
 
 ## Third-Party Licences
 
-Fonts: SIL Open Font License (`licenses\`). FFmpeg: GPL build from gyan.dev. Qt for Python (PySide6): LGPL-3.0. faster-whisper and CTranslate2: MIT. Whisper models: MIT (OpenAI) converted by Systran / Mobius Labs. Libra-TTS and MODNet: Apache-2.0. Sound effects: CC0 (`licenses\SFX-CC0-CREDITS.md`). All of these can be shared together with GPL-3.0 software.
+Fonts: SIL Open Font License (`licenses\`). FFmpeg: GPL build from gyan.dev. Whisper models: MIT (OpenAI) converted by Systran / Mobius Labs. Libra-TTS: Apache-2.0.
