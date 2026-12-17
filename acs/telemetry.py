@@ -1,6 +1,11 @@
 """Lightweight, zero-dependency PostHog analytics & automatic error tracking for MrCaptions.
 Runs 100% asynchronously on daemon threads, never blocks the UI, stays completely silent offline,
-and never collects personal files, script text, or project contents."""
+and never collects personal files, script text, or project contents.
+
+What is sent: an anonymous random install id, app version, Windows version, CPU/RAM/GPU, where the app was
+downloaded from (only the website's name, e.g. github.com), which features are used and error reports.
+Country and city come from PostHog's own GeoIP lookup of the connection (no exact location, no IP lookups by us).
+Users can turn it off in About > "Send anonymous usage stats" (settings key "usage_stats")."""
 import datetime
 import json
 import os
@@ -14,7 +19,7 @@ import urllib.request
 import uuid
 
 from . import __version__
-from .paths import USERDATA
+from .paths import ROOT, SETTINGS, USERDATA
 
 POSTHOG_HOST = "https://us.i.posthog.com"
 POSTHOG_KEY = "phc_yVamVWjUmkqhxwYSfWmCTssCwPVNwM7fqiS4HPpkJrKx"
@@ -26,6 +31,17 @@ _START_TS = time.monotonic()
 _HEARTBEAT_STOP = threading.Event()
 _LOCK = threading.Lock()
 _INSTALLED_HOOKS = False
+
+
+def enabled() -> bool:
+    """False when the user turned usage stats off (About tab) or MRC_NO_TELEMETRY is set."""
+    if os.environ.get("MRC_NO_TELEMETRY"):
+        return False
+    try:
+        with open(SETTINGS, encoding="utf-8") as fh:
+            return bool(json.load(fh).get("usage_stats", True))
+    except Exception:
+        return True
 
 
 def _uuid7() -> str:
@@ -65,20 +81,31 @@ def distinct_id():
     with _LOCK:
         if _DISTINCT_ID:
             return _DISTINCT_ID
-        try:
-            os.makedirs(USERDATA, exist_ok=True)
-            p = os.path.join(USERDATA, "install_id.txt")
-            if os.path.isfile(p):
-                val = open(p, "r", encoding="utf-8").read().strip()
-                if len(val) >= 16:
-                    _DISTINCT_ID = val
-                    return _DISTINCT_ID
+        # kept in userdata AND in %APPDATA%\MrCaptions, so an uninstall + reinstall (which clears userdata)
+        # is still the same anonymous person, not a new user every time
+        paths = [os.path.join(USERDATA, "install_id.txt")]
+        if os.environ.get("APPDATA"):
+            paths.append(os.path.join(os.environ["APPDATA"], "MrCaptions", "install_id.txt"))
+        val = ""
+        for p in paths:
+            try:
+                v = open(p, "r", encoding="utf-8").read().strip()
+                if len(v) >= 16:
+                    val = v
+                    break
+            except Exception:
+                pass
+        if not val:
             val = "mc_" + uuid.uuid4().hex
-            with open(p, "w", encoding="utf-8") as fh:
-                fh.write(val)
-            _DISTINCT_ID = val
-        except Exception:
-            _DISTINCT_ID = "mc_" + uuid.uuid4().hex
+        for p in paths:
+            try:
+                if not os.path.isfile(p):
+                    os.makedirs(os.path.dirname(p), exist_ok=True)
+                    with open(p, "w", encoding="utf-8") as fh:
+                        fh.write(val)
+            except Exception:
+                pass
+        _DISTINCT_ID = val
         return _DISTINCT_ID
 
 
@@ -152,39 +179,64 @@ def _base_props():
     return props
 
 
-_GEO_CACHE = None
+def _host_of(url):
+    """Only the website's name from a URL (no path, no query: nothing personal)."""
+    try:
+        from urllib.parse import urlsplit
+        h = (urlsplit(url.strip()).hostname or "").lower()
+        return h[4:] if h.startswith("www.") else h
+    except Exception:
+        return ""
 
 
-def _get_geo():
-    """Fetch public IP geolocation (Country, Region, City) once per session (4s timeout, silent offline)."""
-    global _GEO_CACHE
-    if _GEO_CACHE is not None:
-        return _GEO_CACHE
-    geo = {}
-    for url in ("https://ipwho.is/", "http://ip-api.com/json/?fields=status,country,countryCode,regionName,city,query"):
-        try:
-            req = urllib.request.Request(url, headers={"User-Agent": f"MrCaptions/{__version__}"})
-            with urllib.request.urlopen(req, timeout=4, context=_ssl_ctx() if url.startswith("https") else None) as resp:
-                j = json.loads(resp.read().decode("utf-8", "replace"))
-                if j.get("success") or j.get("status") == "success":
-                    geo = {
-                        "$ip": str(j.get("ip") or j.get("query") or ""),
-                        "$geoip_country_name": str(j.get("country") or ""),
-                        "$geoip_country_code": str(j.get("country_code") or j.get("countryCode") or ""),
-                        "$geoip_subdivision_1_name": str(j.get("region") or j.get("regionName") or ""),
-                        "$geoip_city_name": str(j.get("city") or ""),
-                        "country": str(j.get("country") or ""),
-                        "country_code": str(j.get("country_code") or j.get("countryCode") or ""),
-                        "region": str(j.get("region") or j.get("regionName") or ""),
-                        "city": str(j.get("city") or ""),
-                    }
-                    geo = {k: v for k, v in geo.items() if v}
-                    if geo:
-                        break
-        except Exception:
-            continue
-    _GEO_CACHE = geo
-    return _GEO_CACHE
+def _read_zone(path):
+    """Windows keeps the download page of a downloaded file in its Zone.Identifier stream."""
+    out = {}
+    try:
+        with open(path + ":Zone.Identifier", encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                k, _, v = line.strip().partition("=")
+                if k.lower() == "referrerurl":
+                    out["referrer"] = _host_of(v)
+                elif k.lower() == "hosturl":
+                    out["download_host"] = _host_of(v)
+    except Exception:
+        pass
+    return {k: v for k, v in out.items() if v}
+
+
+_INSTALL = None
+_FIRST_VIEW = {}  # the first session's page view carries the download site, so Web Analytics > Sources shows it
+
+
+def install_info():
+    """Where this copy came from: written by the installer (install_source.txt, from the installer's own download
+    record), else the exe's own download record (portable zip), else "direct"."""
+    global _INSTALL
+    if _INSTALL is not None:
+        return _INSTALL
+    info = {}
+    try:
+        with open(os.path.join(ROOT, "install_source.txt"), encoding="utf-8") as fh:
+            for line in fh:
+                k, _, v = line.strip().partition("=")
+                if k and v:
+                    info[k.strip()] = v.strip()[:120]
+    except Exception:
+        pass
+    if os.path.isfile(os.path.join(ROOT, "installed.txt")) or info:
+        info.setdefault("install_type", "installer")
+    elif getattr(sys, "frozen", False):
+        info["install_type"] = "portable"
+        info.update(_read_zone(sys.executable))
+    else:
+        info["install_type"] = "source"
+    src = info.get("referrer") or info.get("download_host") or ""
+    if src.endswith("githubusercontent.com"):
+        src = "github.com"
+    info["install_source"] = src or "direct"
+    _INSTALL = info
+    return info
 
 
 def _post_json(path, payload, timeout=6):
@@ -202,41 +254,41 @@ def _post_json(path, payload, timeout=6):
         return resp.status
 
 
-def capture(event, properties=None, sync=False):
-    """Send a single PostHog event asynchronously (or synchronously if sync=True)."""
-    if not POSTHOG_KEY:
-        return False
+def _event(event, properties=None):
     props = _base_props()
     props["$session_id"] = session_id()
+    inst = install_info()
+    props["install_source"] = inst["install_source"]
+    props["install_type"] = inst["install_type"]
     if properties:
         props.update(properties)
+    # country / city: PostHog's GeoIP looks up the connection's IP on its side and adds $geoip_country_name,
+    # $geoip_city_name etc. (needs the GeoIP transformation, on by default). We send no IP and no location.
     props["$geoip_disable"] = False
-    if event in ("app_started", "$pageview"):
+    if event in ("app_started", "app_installed", "app_updated"):
         props["$set"] = {
             "app_version": __version__,
             "os_version": props.get("$os_version", ""),
             "ram_gb": props.get("ram_gb", 0),
             "cpu_cores": props.get("cpu_cores", 0),
+            "install_type": inst["install_type"],
         }
         if props.get("gpu_name"):
             props["$set"]["gpu_name"] = props["gpu_name"]
-    payload = {
-        "api_key": POSTHOG_KEY,
-        "event": str(event),
-        "distinct_id": distinct_id(),
-        "properties": props,
-    }
+        props["$set_once"] = {"install_source": inst["install_source"], "first_version": __version__,
+                              "first_seen": datetime.date.today().isoformat()}
+    return {"api_key": POSTHOG_KEY, "event": str(event), "distinct_id": distinct_id(), "properties": props,
+            "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat()}
+
+
+def capture(event, properties=None, sync=False):
+    """Send a single PostHog event asynchronously (or synchronously if sync=True)."""
+    if not POSTHOG_KEY or not enabled():
+        return False
+    payload = _event(event, properties)
 
     def _send():
         try:
-            geo = _get_geo()
-            if geo:
-                props.update(geo)
-                if "$set" in props:
-                    for k in ("$geoip_country_name", "$geoip_country_code", "$geoip_subdivision_1_name",
-                              "$geoip_city_name", "country", "city", "region"):
-                        if k in geo:
-                            props["$set"][k] = geo[k]
             _post_json("/capture/", payload, timeout=6)
             return True
         except Exception:
@@ -313,10 +365,41 @@ def _heartbeat_loop():
         })
 
 
+def _report_install():
+    """One app_installed event per install (with where it was downloaded from), one app_updated per new version."""
+    p = os.path.join(USERDATA, "telemetry_state.json")
+    try:
+        st = json.load(open(p, encoding="utf-8"))
+    except Exception:
+        st = {}
+    inst = install_info()
+    last = st.get("version")
+    if not st.get("installed_sent"):
+        props = {"install_source": inst["install_source"], "install_type": inst["install_type"]}
+        if inst.get("referrer"):
+            props["$referring_domain"] = inst["referrer"]
+            props["$referrer"] = "https://" + inst["referrer"]
+        if inst.get("download_host"):
+            props["download_host"] = inst["download_host"]
+        if not capture("app_installed", props, sync=True):
+            return  # offline or turned off: try again next start
+        st["installed_sent"] = True
+        _FIRST_VIEW.update({k: v for k, v in props.items() if k in ("$referrer", "$referring_domain")})
+    elif last and last != __version__:
+        capture("app_updated", {"from_version": last, "to_version": __version__,
+                                "via": inst.get("kind", "") or inst["install_type"]}, sync=True)
+    st["version"] = __version__
+    try:
+        with open(p, "w", encoding="utf-8") as fh:
+            json.dump(st, fh)
+    except Exception:
+        pass
+
+
 def init():
     """Install crash hooks, send app_started + $pageview events, and start 5-min live heartbeat."""
     global _INSTALLED_HOOKS
-    if _INSTALLED_HOOKS:
+    if _INSTALLED_HOOKS or not enabled():
         return
     _INSTALLED_HOOKS = True
 
@@ -349,25 +432,28 @@ def init():
     # Slight delay (2s) so GPU profile detection finishes and gets included in app_started & $pageview
     def _delayed_start():
         time.sleep(2.0)
+        _report_install()
         capture("app_started")
-        capture("$pageview", {
-            "$current_url": f"https://app.mrcaptions.local/home?v={__version__}",
-            "$pathname": "/home",
-        })
+        view = {"$current_url": f"https://app.mrcaptions.local/home?v={__version__}", "$pathname": "/home"}
+        view.update(_FIRST_VIEW)
+        capture("$pageview", view)
 
     threading.Thread(target=_delayed_start, daemon=True).start()
     threading.Thread(target=_heartbeat_loop, daemon=True).start()
 
 
 def shutdown():
+    """Close events go out together in one quick request (2 s at most), so closing the app never hangs offline."""
     _HEARTBEAT_STOP.set()
+    if not POSTHOG_KEY or not enabled() or not _INSTALLED_HOOKS:
+        return
     try:
         up = int(time.monotonic() - _START_TS)
-        capture("$pageleave", {
-            "$current_url": f"https://app.mrcaptions.local/editor?v={__version__}",
-            "$pathname": "/editor",
-            "session_s": up,
-        }, sync=True)
-        capture("app_closed", {"session_s": up}, sync=True)
+        batch = [_event("$pageleave", {"$current_url": f"https://app.mrcaptions.local/editor?v={__version__}",
+                                       "$pathname": "/editor", "session_s": up}),
+                 _event("app_closed", {"session_s": up})]
+        for e in batch:
+            e.pop("api_key", None)
+        _post_json("/batch/", {"api_key": POSTHOG_KEY, "batch": batch}, timeout=2)
     except Exception:
         pass

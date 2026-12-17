@@ -41,6 +41,14 @@ S = {
     'upd_whatsnew': ("What's new", 'نیا کیا ہے', 'नया क्या है'),
     'upd_nonotes': ('Bug fixes and improvements.', 'خرابیوں کی درستگی اور بہتریاں۔', 'गड़बड़ियों के सुधार और बेहतरी।'),
     'upd_keep': ('Your projects, settings, templates and models stay. MrCaptions restarts by itself when it is done.', 'آپ کے پروجیکٹ، سیٹنگز، ٹیمپلیٹس اور ماڈلز محفوظ رہتے ہیں۔ مکمل ہونے پر MrCaptions خود دوبارہ کھل جاتا ہے۔', 'आपके प्रोजेक्ट, सेटिंग्स, टेम्पलेट और मॉडल सुरक्षित रहते हैं। पूरा होने पर MrCaptions अपने आप दोबारा खुल जाता है।'),
+    'usage_stats': ('Send anonymous usage stats', 'گمنام استعمال کے اعداد و شمار بھیجیں', 'गुमनाम उपयोग आँकड़े भेजें'),
+    'usage_stats_hint': ('Helps fix crashes and see which features are used: app version, Windows version, PC specs, '
+                         'country and city, the website you downloaded from, and error reports. Never your videos, '
+                         'text, files or name.',
+                         'کریش ٹھیک کرنے اور فیچرز کا استعمال دیکھنے میں مدد: ایپ ورژن، ونڈوز ورژن، پی سی اسپیکس، ملک اور شہر، '
+                         'جس ویب سائٹ سے ڈاؤن لوڈ کیا، اور ایرر رپورٹس۔ آپ کی ویڈیوز، ٹیکسٹ، فائلیں یا نام کبھی نہیں۔',
+                         'क्रैश ठीक करने और फ़ीचर्स का उपयोग देखने में मदद: ऐप वर्ज़न, विंडोज़ वर्ज़न, पीसी स्पेक्स, देश और शहर, '
+                         'जिस वेबसाइट से डाउनलोड किया, और एरर रिपोर्ट। आपकी वीडियो, टेक्स्ट, फ़ाइलें या नाम कभी नहीं।'),
     'upd_notify': ('Notify me when an update is out', 'نیا اپڈیٹ آنے پر مجھے بتائیں', 'नया अपडेट आने पर मुझे बताएँ'),
     'upd_now': ('Update now', 'ابھی اپڈیٹ کریں', 'अभी अपडेट करें'),
     'upd_later': ('Later', 'بعد میں', 'बाद में'),

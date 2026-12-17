@@ -6575,6 +6575,15 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         self.upd_notify.toggled.connect(lambda on: (self.settings.__setitem__("update_notify", bool(on)),
                                                     save_settings(self.settings)))
         v.addWidget(self.upd_notify)
+        self.usage_stats = QCheckBox(tr("usage_stats"))
+        self.usage_stats.setChecked(self.settings.get("usage_stats", True))
+        self.usage_stats.toggled.connect(lambda on: (self.settings.__setitem__("usage_stats", bool(on)),
+                                                     save_settings(self.settings)))
+        v.addWidget(self.usage_stats)
+        us_hint = QLabel(tr("usage_stats_hint"))
+        us_hint.setWordWrap(True)
+        us_hint.setObjectName("hint")
+        v.addWidget(us_hint)
         line = QFrame()
         line.setFrameShape(QFrame.HLine)
         line.setStyleSheet("color:#333")
