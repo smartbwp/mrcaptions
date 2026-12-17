@@ -3003,8 +3003,11 @@ class Timeline(QWidget):
             self.mk_sel = None
             self.update()
         kind, it, part = self._hit_item(pos) if pos.y() > self.RULER else (None, None, None)
+        # grab the playhead (or the ruler) and drag it. Over a clip or caption the playhead still wins, unless the
+        # press is on that clip's / caption's trim edge (so edges stay trimmable where the playhead stands)
         if it is None and self._near_head(pos) and (pos.y() <= self.RULER or
-                                                     (self._hit_clip(pos)[1] < 0 and self._hit(pos)[0] < 0)):  # grab the playhead (or the ruler) and drag it
+                                                     (self._hit_clip(pos)[2] in (None, "m") and
+                                                      self._hit(pos)[1] in (None, "m"))):
             self.scrub = True
             self.setCursor(Qt.SizeHorCursor)
             self.seek.emit(min(self.duration, self.snap_point(self.t_of(pos.x()))))
