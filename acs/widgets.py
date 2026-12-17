@@ -1439,6 +1439,11 @@ class Timeline(QWidget):
         self.csel = ("", -1)
         self.waves = {}      # src -> (env, rate)
         self.thumbs = {}     # (src, rounded in) -> QImage (bounded LRU)
+        from collections import OrderedDict as _OD
+        self.strip = _OD()   # filmstrip frames (src, source time) -> QImage, newest last (bounded)
+        self.want_strip = None  # fn(src, t, key): the window loads that frame in the background
+        self._strip_seen = set()  # keys on screen at the last paint (a stale request is skipped)
+        self.strip_fail = set()   # frames that could not be read (not asked for again)
         self._wave_cache = {}  # bounded waveform QLineF geometry cache
         self.show_waveform = True
         self.drag = None
@@ -2335,7 +2340,8 @@ class Timeline(QWidget):
             a = s_in + (vis.left() - x0) / self.pps
         right = min(x0 + w_px, vis.right() + 2) if vis is not None else x0 + w_px
         i0 = max(0, int(a * rate) // stride * stride)
-        i1 = min(len(env), int(s_out * rate))
+        # only what is on screen: on a 3-hour clip the rest is millions of samples
+        i1 = min(len(env), int(s_out * rate), int((s_in + (right - x0) / self.pps) * rate) + 2 * stride)
         if i1 <= i0:
             return
         half = h / 2.0 - 2.0
@@ -2422,9 +2428,41 @@ class Timeline(QWidget):
             p.drawLine(QPointF(rect.left() + 4, rect.top() + 1.5), QPointF(rect.right() - 4, rect.top() + 1.5))
         p.restore()
 
+    STRIP_STEPS = (0.5, 1.0, 2.0, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0, 600.0, 1200.0, 3600.0)
+
+    def _strip_frame(self, src, st, tile_sec, fallback):
+        """Filmstrip: the frame for a tile at source time st (snapped to a grid that follows the zoom, so the
+        same frames are reused while scrolling), else the clip's first frame until it is loaded."""
+        step = next((x for x in self.STRIP_STEPS if x >= tile_sec), self.STRIP_STEPS[-1])
+        key = (src, round(int(max(0.0, st) / step) * step, 2))
+        self._strip_seen.add(key)
+        img = self.strip.get(key)
+        if img is not None:
+            self.strip.move_to_end(key)
+            return img
+        if self.want_strip is not None and key not in self.strip_fail:
+            self.want_strip(src, key[1], key)
+        return fallback
+
+    def _strip_tiles(self, p, img, src, s_in, sp, x0, x1, y, th, r, still):
+        """Tiles across a clip, only those on screen; a video shows its frames along time (filmstrip)."""
+        tw = img.width() * th / max(1, img.height())
+        if tw < 4:
+            p.drawImage(QRectF(x0 + 2, y, tw, th), img)
+            return
+        xx = x0 + 2
+        xx += max(0, int((r.left() - xx) // (tw + 1))) * (tw + 1)
+        x_end = min(x1, r.right() + tw + 1)
+        tile_sec = (tw + 1) / self.pps * sp
+        while xx < x_end:
+            im = img if still else self._strip_frame(src, s_in + (xx - x0) / self.pps * sp, tile_sec, img)
+            p.drawImage(QRectF(xx, y, tw, th), im)
+            xx += tw + 1
+
     def _paint_main(self, ev):
         p = QPainter(self)
         r = ev.rect()
+        self._strip_seen = set()
         p.fillRect(r, QColor(DS.TL_BG))
         if self.duration <= 0 and not self.clips and not self.aclips:
             box = QRectF(20, self.CAP_Y + 4, max(300, self.width() - 40),
@@ -2494,14 +2532,8 @@ class Timeline(QWidget):
             p.setClipRect(vb)
             img = self.thumbs.get((c["src"], round(c["in"], 1)))
             if img is not None and not img.isNull():
-                th = self.VID_H - 4
-                tw = img.width() * th / max(1, img.height())
-                xx = x0 + 2
-                while xx < x1:
-                    p.drawImage(QRectF(xx, self.VID_Y + 2, tw, th), img)
-                    xx += tw + 1
-                    if tw < 4:
-                        break
+                self._strip_tiles(p, img, c["src"], c["in"], Q_speed(c), x0, x1, self.VID_Y + 2, self.VID_H - 4, r,
+                                  bool(c["info"].get("image")))
             p.fillRect(QRectF(x0, self.VID_Y, vb.width(), 16), QColor(0, 0, 0, 150))
             p.setPen(QColor("#ffffff"))
             import os as _os
@@ -2563,13 +2595,9 @@ class Timeline(QWidget):
                 p.save()
                 p.setClipRect(vb)
                 img = self.thumbs.get((a["src"], round(a["in"], 1)))
-                if img is not None and not img.isNull():
-                    th = oh - 18
-                    tw = img.width() * th / max(1, img.height())
-                    xx = x0 + 2
-                    while xx < x1 and tw >= 4:
-                        p.drawImage(QRectF(xx, y + 16, tw, th), img)
-                        xx += tw + 1
+                if img is not None and not img.isNull() and oh - 18 >= 4:
+                    self._strip_tiles(p, img, a["src"], a["in"], Q_speed(a), x0, x1, y + 16, oh - 18, r,
+                                      bool(a["info"].get("image")))
                 p.fillRect(QRectF(x0, y, vb.width(), 15), col.darker(140))
                 p.setPen(QColor("#ffffff"))
                 import os as _os

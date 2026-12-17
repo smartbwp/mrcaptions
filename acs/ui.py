@@ -7298,6 +7298,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         QTimer.singleShot(0, self._relayout_tl_toolbar)
         f.setMinimumWidth(320)
         self.tl = Timeline()
+        self.tl.want_strip = self._want_strip
         self.tl.show_waveform = bool(self.settings.get("waveform", True))
         self.zoom.setValue(self._pps_slider(80.0))
         self.tl.placeholder = tr("drag_material")
@@ -8001,6 +8002,8 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         self.tl.csel = ("", -1)
         self._t = 0.0
         self._seq_changed()
+        # the whole video in view, like other editors (a 3-hour file opened at 80 px/s showed only 12 seconds)
+        QTimer.singleShot(0, self.zoom_fit)
         self._tab("captions")
         self.side.setCurrentRow(0)
 
@@ -8259,6 +8262,51 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
             job, priority=P_THUMBNAIL, subsystem="thumbs", dedupe_key=f"thumb:{key}", est_mb=12.0,
             on_done=lambda res, b=br: res and b.done.emit(res),
         )
+
+    def _want_strip(self, src, t, key):
+        """A filmstrip frame the timeline wants: loaded in the background, a few at a time, skipped if it has
+        scrolled off screen before its turn (a 3-hour clip never makes thousands of frames)."""
+        pend = self.__dict__.setdefault("_strip_pending", set())
+        if key in pend or len(pend) >= 12:
+            return
+        from .task_scheduler import P_THUMBNAIL, SCHEDULER
+        pend.add(key)
+        br = Bridge(self)
+        self.__dict__.setdefault("_strip_bridges", {})[key] = br
+
+        def job(cancel, src=src, t=t, key=key):
+            if cancel.is_set() or key not in self.tl._strip_seen:
+                return "stale"
+            from .paths import tool
+            r = media.run([tool("ffmpeg"), "-v", "error", "-ss", "%.2f" % (t + 0.05), "-i", src, "-frames:v", "1",
+                           "-vf", "scale=-2:72", "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "6", "-"])
+            return r.stdout or None
+
+        def done(data, key=key):
+            pend.discard(key)
+            self._strip_bridges.pop(key, None)
+            if data == "stale":  # scrolled away before its turn: asked again when it is back on screen
+                return
+            if not data:  # this frame cannot be read: keep the first frame there, never ask again
+                self.tl.strip_fail.add(key)
+            else:
+                img = QImage()
+                img.loadFromData(data)
+                if not img.isNull():
+                    self.tl.strip[key] = img
+                    while len(self.tl.strip) > 600:
+                        self.tl.strip.popitem(last=False)
+            self.tl.update()  # the next paint asks again for what is still missing on screen
+        br.done.connect(done)
+        if self.tl.want_strip is None:
+            return
+        tid = SCHEDULER.submit("Filmstrip", job, priority=P_THUMBNAIL, subsystem="thumbs",
+                               dedupe_key="strip:%s:%.2f" % key, est_mb=4.0,
+                               on_done=lambda res, b=br: b.done.emit(res),
+                               on_error=lambda *_a, b=br: b.done.emit(None))
+        if not tid:
+            pend.discard(key)
+            self._strip_bridges.pop(key, None)
 
     def _clip_selected(self, kind, i):
         self.csel = (kind, i)
