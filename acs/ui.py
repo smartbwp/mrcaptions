@@ -94,7 +94,7 @@ class StockBridge(QObject):
 
 class BrollCardDelegate(QStyledItemDelegate):
     """Dark video & image-card renderer for local MY B-ROLL, Pixabay, Pexels, and Google Images."""
-    BADGE_COLS = {"user": "#374151", "pixabay": "#2563EB", "pexels": "#16A34A", "google_images": "#D97706"}
+    BADGE_COLS = {"user": "#374151", "pixabay": "#2563EB", "pexels": "#328755", "google_images": "#D97706"}
     BADGE_TXT = {"user": "MY B-ROLL", "pixabay": "PIXABAY", "pexels": "PEXELS", "google_images": "GOOGLE IMG"}
 
     def __init__(self, parent=None):
@@ -133,7 +133,7 @@ class BrollCardDelegate(QStyledItemDelegate):
         hov = bool(option.state & QStyle.State_MouseOver)
         p.save()
         p.setRenderHint(QPainter.Antialiasing, True)
-        p.setPen(QPen(QColor("#16A34A") if sel else (QColor("#4B5563") if hov else QColor("#343A40")), 2 if sel else 1))
+        p.setPen(QPen(QColor("#328755") if sel else (QColor("#4B5563") if hov else QColor("#343A40")), 2 if sel else 1))
         p.setBrush(QColor("#242B33") if sel else QColor("#20252B"))
         p.drawRoundedRect(r, 7, 7)
 
@@ -239,7 +239,7 @@ class BrollCardDelegate(QStyledItemDelegate):
         f_sub.setPixelSize(10)
         p.setFont(f_sub)
         sub_s = it.get("tags") or ("✔ Synced" if it.get("local_path") else "Cloud · Click to preview")
-        p.setPen(QColor("#16A34A") if it.get("local_path") and not it.get("tags") else QColor("#A1A1AA"))
+        p.setPen(QColor("#328755") if it.get("local_path") and not it.get("tags") else QColor("#A1A1AA"))
         sr = QRectF(r.left() + 6, nr.bottom() + 2, r.width() - 12, 14)
         p.drawText(sr, Qt.AlignLeft | Qt.AlignVCenter, p.fontMetrics().elidedText(sub_s, Qt.ElideRight, int(sr.width())))
         p.restore()
@@ -344,7 +344,7 @@ class TransGridDelegate(QStyledItemDelegate):
         if sel:
             bx, by = tr_rect.right() - 10, tr_rect.top() + 10
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor("#16D94A"))
+            p.setBrush(QColor("#3BA166"))
             p.drawEllipse(QPointF(bx, by), 8.0, 8.0)
             chk = QPainterPath(QPointF(bx - 3.5, by + 0.5))
             chk.lineTo(bx - 1.0, by + 3.0)
@@ -638,14 +638,14 @@ class MediaList(QListWidget):
         r = self.viewport().rect().adjusted(10, 10, -10, -10)
         if self._hover:
             p.fillRect(r, QColor(91, 255, 58, 28))
-        p.setPen(QPen(QColor("#5BFF3A") if self._hover else QColor("#4a4a4a"), 2, Qt.DashLine))
+        p.setPen(QPen(QColor("#5DC387") if self._hover else QColor("#4a4a4a"), 2, Qt.DashLine))
         p.setBrush(Qt.NoBrush)
         p.drawRoundedRect(r, 12, 12)
         if self._empty():
             f = p.font()
             f.setPixelSize(40)
             p.setFont(f)
-            p.setPen(QColor("#5BFF3A"))
+            p.setPen(QColor("#5DC387"))
             p.drawText(r.adjusted(0, 0, 0, -r.height() // 3), Qt.AlignHCenter | Qt.AlignBottom, "⤓")
             f.setPixelSize(15)
             p.setFont(f)
@@ -773,7 +773,7 @@ def glyph_icon(ch):
     """A tab icon from a symbol: grey normally, green when the tab is on (like CapCut's top bar)."""
     from PySide6.QtGui import QPixmap, QPainter, QFont
     ic = QIcon()
-    for mode, col in ((QIcon.Off, "#d6d6d6"), (QIcon.On, "#5BFF3A")):
+    for mode, col in ((QIcon.Off, "#d6d6d6"), (QIcon.On, "#5DC387")):
         pm = QPixmap(44, 44)
         pm.fill(Qt.transparent)
         p = QPainter(pm)
@@ -809,7 +809,7 @@ class RecordBar(QWidget):
         hl.addWidget(self.dot)
         hl.addWidget(self.lbl)
         hl.addWidget(b)
-        self.setStyleSheet("#recbar{background:#1b1b1b;border:1px solid #5BFF3A;border-radius:10px;}")
+        self.setStyleSheet("#recbar{background:#1b1b1b;border:1px solid #5DC387;border-radius:10px;}")
         self.tm = QTimer(self)
         self.tm.timeout.connect(self._tick)
         self.tm.start(500)
@@ -829,6 +829,14 @@ class RecordBar(QWidget):
         if getattr(self, "_d", None) is not None:
             self.move(e.globalPosition().toPoint() - self._d)
 
+
+
+class _AutoHideLabel(QLabel):
+    """A label that is hidden while it has no text (the top bar's media name showed as an empty box)."""
+
+    def setText(self, text):
+        super().setText(text)
+        self.setVisible(bool(text))
 
 class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
     lang_changed = Signal(str)
@@ -985,9 +993,10 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         else:
             logo.setText(tr("app"))
         menu_btns = self._menus()
-        self.title = QLabel("")
+        self.title = _AutoHideLabel("")
         self.title.setObjectName("title")
         self.title.setAlignment(Qt.AlignCenter)
+        self.title.setVisible(False)
         self.lang_combo = QComboBox()
         for code, name in LANGS:
             self.lang_combo.addItem(name, code)
@@ -995,7 +1004,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         self.lang_combo.currentIndexChanged.connect(lambda i: self.lang_changed.emit(self.lang_combo.itemData(i)))
         from .tlicons import ui_icon, ui_pixmap
         home_btn = QPushButton("")
-        home_btn.setIcon(ui_icon("home", "#20D95B", 16))
+        home_btn.setIcon(ui_icon("home", "#3EA76A", 16))
         home_btn.setIconSize(QSize(16, 16))
         home_btn.setToolTip(tr("home"))
         home_btn.setObjectName("topicon")
@@ -1012,11 +1021,11 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         self.update_btn.hide()
         self.update_btn.clicked.connect(self.ask_update)
         self.guardian_btn = QPushButton(" Guardian")
-        self.guardian_btn.setIcon(ui_icon("shield", "#20D95B", 14))
+        self.guardian_btn.setIcon(ui_icon("shield", "#3EA76A", 14))
         self.guardian_btn.setIconSize(QSize(14, 14))
         self.guardian_btn.setToolTip("Open System Guardian & Performance Dashboard")
-        self.guardian_btn.setStyleSheet("QPushButton{background:#123D27;color:#20D95B;border:1px solid #247D45;border-radius:6px;padding:3px 10px;font-size:11px;font-weight:600;}"
-                                        "QPushButton:hover{border-color:#20D95B;background:#164A30;}")
+        self.guardian_btn.setStyleSheet("QPushButton{background:#123D27;color:#3EA76A;border:1px solid #2B764A;border-radius:6px;padding:3px 10px;font-size:11px;font-weight:600;}"
+                                        "QPushButton:hover{border-color:#3EA76A;background:#164A30;}")
         self.guardian_btn.clicked.connect(self.open_guardian)
         lang_ic = QLabel()
         lang_ic.setPixmap(ui_pixmap("globe", "#25C7E8", 15))
@@ -1056,8 +1065,8 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         rv.addWidget(vs, 1)
         self.status = QLabel("")
         self.status.setObjectName("status")
-        credit = QLabel('%s v%s · %s <a href="%s" style="color:#5BFF3A;text-decoration:none">%s</a> · '
-                        '<a href="%s" style="color:#5BFF3A;text-decoration:none">youtube.com/@SaeedBwp</a>'
+        credit = QLabel('%s v%s · %s <a href="%s" style="color:#5DC387;text-decoration:none">%s</a> · '
+                        '<a href="%s" style="color:#5DC387;text-decoration:none">youtube.com/@SaeedBwp</a>'
                         % (APP_NAME, __version__, tr("built_by"), CHANNEL_URL, AUTHOR, CHANNEL_URL))
         credit.setObjectName("status")
         credit.setTextFormat(Qt.RichText)
@@ -1078,7 +1087,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         self._bg_exp_bar = QFrame()
         self._bg_exp_bar.setObjectName("bgExportBar")
         self._bg_exp_bar.setStyleSheet(
-            "QFrame#bgExportBar{background:#111822;border-top:1px solid #247D45;padding:4px 12px;}"
+            "QFrame#bgExportBar{background:#111822;border-top:1px solid #2B764A;padding:4px 12px;}"
         )
         bxl = QHBoxLayout(self._bg_exp_bar)
         bxl.setContentsMargins(8, 3, 8, 3)
@@ -1092,11 +1101,11 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         self._bg_exp_prog.setFixedWidth(220)
         self._bg_exp_prog.setStyleSheet(
             "QProgressBar{background:#1D2430;border-radius:4px;border:1px solid #2C3644;}"
-            "QProgressBar::chunk{background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #20D95B,stop:1 #25C7E8);border-radius:4px;}"
+            "QProgressBar::chunk{background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #3EA76A,stop:1 #25C7E8);border-radius:4px;}"
         )
         self._bg_exp_open = QPushButton("↗  Open Export Window")
         self._bg_exp_open.setStyleSheet(
-            "QPushButton{background:#123D27;color:#5BFF3A;border:1px solid #247D45;border-radius:6px;padding:4px 12px;font-weight:600;}"
+            "QPushButton{background:#123D27;color:#5DC387;border:1px solid #2B764A;border-radius:6px;padding:4px 12px;font-weight:600;}"
             "QPushButton:hover{background:#185235;}"
         )
         self._bg_exp_open.clicked.connect(self._restore_bg_export)
@@ -1447,6 +1456,10 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
                 tabs.addWidget(sep, 0, Qt.AlignVCenter)
             b = QToolButton()
             b.setText(tr("tab_" + key))
+            _short = {"Transitions": "Trans", "Stickers": "Stick", "Captions": "Capt", "Effects": "FX",
+                      "Models": "Model", "Sounds": "SFX", "B-roll": "B-roll", "AI Editor": "AI"}.get(b.text())
+            if _short:
+                b.setProperty("shortText", _short)
             b.setIcon(nav_check_icon(key, size=19))
             b.setIconSize(QSize(19, 19))
             b.setCheckable(True)
@@ -2045,7 +2058,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
 
     def _pb_color(self):
         pb = self.ov.setdefault("progress", {"color": "#5BFF3A"})
-        c = QColorDialog.getColor(QColor(pb.get("color") or "#5BFF3A"), self, tr("color"))
+        c = QColorDialog.getColor(QColor(pb.get("color") or "#5DC387"), self, tr("color"))
         if c.isValid():
             self.push_undo()
             pb["color"] = c.name()
@@ -2620,12 +2633,12 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
             #brollInfoBar {{ background: {DS.BG_CARD}; border: 1px solid {DS.BORDER}; border-radius: 8px; }}
             #brollBottomBar {{ background: {DS.BG_SECONDARY}; border-top: 1px solid {DS.BORDER}; border-radius: 8px; }}
             QPushButton#brollGreenBtn {{
-                background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #2BE863, stop:1 #13C644);
-                color: {DS.ACCENT_GREEN_DARK}; border: 1px solid #12B83F; border-radius: 6px;
+                background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #44B975, stop:1 #3A9C63);
+                color: {DS.ACCENT_GREEN_DARK}; border: 1px solid #37935D; border-radius: 6px;
                 padding: 0 14px; font-weight: 700; min-height: 30px;
             }}
-            QPushButton#brollGreenBtn:hover {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #45F078, stop:1 #1FD552); }}
-            QPushButton#brollGreenBtn:pressed {{ background: #12B83F; }}
+            QPushButton#brollGreenBtn:hover {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #5AC285, stop:1 #3DA468); }}
+            QPushButton#brollGreenBtn:pressed {{ background: #37935D; }}
             QPushButton#brollGreenBtn:disabled {{ background: #163b21; color: #64748b; border-color: #163b21; }}
             QPushButton#brollNeutralBtn {{
                 background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #1F262E, stop:1 {DS.SURFACE_RAISED});
@@ -2702,7 +2715,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         self.st_dir_lbl.setWordWrap(False)
         st_bl.addWidget(self.st_dir_lbl)
         self.st_sync_lbl = QLabel("● Synced")
-        self.st_sync_lbl.setStyleSheet("font-size:10px;font-weight:600;color:#16A34A;")
+        self.st_sync_lbl.setStyleSheet("font-size:10px;font-weight:600;color:#328755;")
         st_bl.addWidget(self.st_sync_lbl)
         sbl.addWidget(st_box)
         root_h.addWidget(sb, 0)
@@ -3015,7 +3028,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         self.st_dir_lbl.setToolTip(f"User/Pixabay/Pexels B-Roll root:\n{root}")
         if hasattr(self, "st_sync_lbl"):
             self.st_sync_lbl.setText("● Synced")
-            self.st_sync_lbl.setStyleSheet("font-size:10px;font-weight:600;color:#16A34A;")
+            self.st_sync_lbl.setStyleSheet("font-size:10px;font-weight:600;color:#328755;")
         watched = self._broll_watcher.directories()
         if watched:
             self._broll_watcher.removePaths(watched)
@@ -3077,7 +3090,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         if isinstance(res, dict) and res.get("ok"):
             if hasattr(self, "st_sync_lbl"):
                 self.st_sync_lbl.setText(f"● Synced ({res.get('scanned', 0)})")
-                self.st_sync_lbl.setStyleSheet("font-size:10px;font-weight:600;color:#16A34A;")
+                self.st_sync_lbl.setStyleSheet("font-size:10px;font-weight:600;color:#328755;")
             if res.get("scanned"):
                 self.st_info.setText(f"Library synced: {res['scanned']} asset(s) ({res.get('missing', 0)} missing)")
 
@@ -3295,7 +3308,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
             self.st_player.play(lp or it["preview"])
         page = it.get("page") or stock.SITES.get(it.get("source"), "")
         by = it.get("by") or it.get("source", "").capitalize()
-        self.st_info.setText(f'{it.get("filename", "")} · <a style="color:#16A34A" href="{page}">{by}</a>' if page else (it.get("filename", "")))
+        self.st_info.setText(f'{it.get("filename", "")} · <a style="color:#328755" href="{page}">{by}</a>' if page else (it.get("filename", "")))
         self._broll_update_selection_ui()
         if not lp and it.get("source") in ("pexels", "pixabay"):
             self._stock_fetch(it)
@@ -3998,7 +4011,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
             f = QFont("Segoe UI Emoji")
             f.setPixelSize(54)
             p.setFont(f)
-            p.setPen(QColor("#5BFF3A") if not info.get("has_video") else QColor("#888"))
+            p.setPen(QColor("#5DC387") if not info.get("has_video") else QColor("#888"))
             p.drawText(QRectF(0, 0, W, H), Qt.AlignCenter, "♪" if not info.get("has_video") else "🎞")
         f = QFont("Segoe UI")
         f.setPixelSize(24)
@@ -4040,8 +4053,8 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         from .tlicons import ui_icon
         self.side.setIconSize(QSize(15, 15))
         _side_ic_map = {
-            "auto": ("bolt", "#20D95B"),
-            "_tpl": ("layout", "#20D95B"),
+            "auto": ("bolt", "#3EA76A"),
+            "_tpl": ("layout", "#3EA76A"),
             "Favorites": ("star", "#FACC15"),
             "All": ("grid", "#B4C0CE"),
             "Mine": ("folder", "#B4C0CE"),
@@ -4051,9 +4064,9 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
             "Documentary": ("doc", "#B4C0CE"),
             "Gaming": ("gamepad", "#B4C0CE"),
             "Meme": ("smile", "#B4C0CE"),
-            "NEW": ("sparkle", "#20D95B"),
+            "NEW": ("sparkle", "#3EA76A"),
             "Hits": ("chart", "#B4C0CE"),
-            "Viral Shorts": ("bolt", "#20D95B"),
+            "Viral Shorts": ("bolt", "#3EA76A"),
         }
         self.tpl_open = bool(getattr(self, "settings", {}).get("captions_templates_expanded", True))
         self.side_keys = ["auto", "_tpl", "Favorites", "All"] + templates.CATEGORIES
@@ -4065,7 +4078,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
             it.setIcon(ui_icon(ic_n, ic_c, 15))
             if k == "_tpl":
                 it.setFlags(Qt.ItemIsEnabled)  # clickable, not selectable: folds / unfolds the template list
-                it.setForeground(QColor("#20D95B"))
+                it.setForeground(QColor("#3EA76A"))
             self.side.addItem(it)
             if k not in ("auto", "_tpl"):
                 it.setHidden(not self.tpl_open)
@@ -4123,7 +4136,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         self.tpl_info = QLabel("Template")
         self.tpl_info.setWordWrap(True)
         self.tpl_info.setMinimumWidth(0)
-        self.tpl_info.setStyleSheet("color:#20D95B;font-size:11px;font-weight:600;")
+        self.tpl_info.setStyleSheet("color:#3EA76A;font-size:11px;font-weight:600;")
         self.tpl_sfx_on = QCheckBox("SFX")
         self.tpl_sfx_on.setChecked(self.settings.get("tpl_sfx_on", False))
         self.tpl_sfx_pick = QComboBox()
@@ -4220,7 +4233,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
             "QFrame#capCard QLabel{background:transparent;border:none;color:#cbd5e1;font-size:12px;font-weight:500;}"
             "QFrame#capCard QComboBox, QFrame#capCard QSpinBox{"
             "background:#1d2327;color:#f1f5f9;border:1px solid #303a35;border-radius:7px;padding:4px 10px;font-size:12px;}"
-            "QFrame#capCard QComboBox:hover, QFrame#capCard QSpinBox:hover{border-color:#16D94A;}"
+            "QFrame#capCard QComboBox:hover, QFrame#capCard QSpinBox:hover{border-color:#3BA166;}"
         )
         settings_card.setObjectName("capCard")
         sc_lay = QVBoxLayout(settings_card)
@@ -4290,7 +4303,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         self.tip_box = QFrame()
         self.tip_box.setObjectName("tipBox")
         self.tip_box.setStyleSheet(
-            "QFrame#tipBox{background:#141b15;border:1px solid #3FD425;border-radius:10px;}"
+            "QFrame#tipBox{background:#141b15;border:1px solid #3EA76A;border-radius:10px;}"
             "QLabel{border:none;background:transparent;}"
         )
         th = QHBoxLayout(self.tip_box)
@@ -4890,7 +4903,10 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         plbl = QLabel(tr("player"))
         plbl.setStyleSheet("font-size:12px;font-weight:700;color:#E6EDF3;letter-spacing:0.4px;background:transparent;border:none;")
         phl.addWidget(plbl)
-        phl.addWidget(self.view_qual_in)
+        # Preview quality lives in Project Details (and the viewer menu); showing it here as well
+        # repeated the same choice twice on screen.
+        self.view_qual_in.setParent(phdr)
+        self.view_qual_in.hide()
         phl.addStretch(1)
         phl.addWidget(self.ratio_in)
         phl.addWidget(self.fit_in)
@@ -4926,7 +4942,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         self.time_lbl.setObjectName("time")
         self.time_lbl.setStyleSheet(
             "font-family:'Cascadia Mono','Consolas',monospace;font-size:11px;font-weight:700;"
-            "color:#20D95B;background:transparent;border:none;padding:0 2px;"
+            "color:#3EA76A;background:transparent;border:none;padding:0 2px;"
         )
         self.pos_slider = QSlider(Qt.Horizontal)
         self.pos_slider.setRange(0, 1000)
@@ -4971,8 +4987,8 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         self.play_speed_btn.setMenu(self._sp_menu)
         self.play_btn.setObjectName("playbig")
         self.play_btn.setStyleSheet(
-            "QPushButton#playbig{background:#20D95B;color:#042611;border:none;border-radius:16px;font-size:13px;font-weight:800;padding:0;}"
-            "QPushButton#playbig:hover{background:#3CF076;}"
+            "QPushButton#playbig{background:#3EA76A;color:#042611;border:none;border-radius:16px;font-size:13px;font-weight:800;padding:0;}"
+            "QPushButton#playbig:hover{background:#54C081;}"
         )
         v.addLayout(h(self.pos_slider, margins=(10, 2, 10, 0)))
         # CapCut-exact single-row transport bar (Timecode | Transport | Loop + Speed + Fullscreen)
@@ -4998,6 +5014,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         tbl.addWidget(self.play_speed_btn)
         tbl.addWidget(self.player_fs_btn)
         self.ratio_in.setToolTip(tr("ratio"))
+        self.fit_in.setToolTip(tr("fit_tip"))
         v.addWidget(tbar)
         f.setMinimumWidth(340)
         return f
@@ -5254,8 +5271,8 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         self.det_proj_btn.setToolTip("Switch between Project Details and Clip/Object Inspector")
         self.det_proj_btn.setStyleSheet(
             "QToolButton{background:#181D25;color:#98A6B8;border:1px solid #252D38;border-radius:5px;padding:1px 8px;font-size:11px;font-weight:600;}"
-            "QToolButton:hover{color:#F1F3F5;border-color:#20D95B;}"
-            "QToolButton:checked{background:#102B1B;color:#20D95B;border-color:#20D95B;}"
+            "QToolButton:hover{color:#F1F3F5;border-color:#3EA76A;}"
+            "QToolButton:checked{background:#102B1B;color:#3EA76A;border-color:#3EA76A;}"
         )
         self.det_proj_btn.toggled.connect(self._toggle_project_details)
         dhl.addWidget(self.det_ctx_lbl, 1)
@@ -5586,19 +5603,26 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
             rb.setCursor(Qt.PointingHandCursor)
             rb.setStyleSheet(
                 "QPushButton{background:#161B23;color:#B8C4D0;border:1px solid #262E3A;border-radius:6px;padding:2px 6px;font-size:11px;font-weight:600;}"
-                "QPushButton:hover{border-color:#20D95B;color:#FFFFFF;}"
-                "QPushButton:checked{background:#102B1B;color:#20D95B;border-color:#20D95B;}"
+                "QPushButton:hover{border-color:#3EA76A;color:#FFFFFF;}"
+                "QPushButton:checked{background:#102B1B;color:#3EA76A;border-color:#3EA76A;}"
             )
             rb.clicked.connect(lambda _=False, k=rk: self._pd_set_ratio(k))
             rl.addWidget(rb)
             self._pd_ratio_btns[rk] = rb
         form.addRow("Ratio", rw)
+        self._pd_ratio_row = rw
 
         self._pd_fit = QComboBox()
         for fk in ("blur", "fit", "fill"):
             self._pd_fit.addItem(tr("fit_" + fk), fk)
         self._pd_fit.currentIndexChanged.connect(lambda i: self.fit_in.setCurrentIndex(i) if hasattr(self, "fit_in") else None)
         form.addRow("Canvas Fit", self._pd_fit)
+        # Ratio and canvas fit already sit in the player header, right above the video; one place is enough.
+        for _w in (rw, self._pd_fit):
+            try:
+                form.setRowVisible(_w, False)
+            except Exception:
+                pass
 
         self._pd_qual = QComboBox()
         for qlbl, qval in (("Auto (Smart)", "auto"), ("Full (1080p+)", "full"), ("Balanced (720p)", "half"), ("Low-End PC (480p)", "quarter")):
@@ -5614,7 +5638,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         cl.setContentsMargins(10, 10, 10, 10)
         cl.setSpacing(6)
         ct = QLabel("TIMELINE & ENGINE")
-        ct.setStyleSheet("font-size:10px;font-weight:700;color:#20D95B;letter-spacing:0.8px;border:none;")
+        ct.setStyleSheet("font-size:10px;font-weight:700;color:#3EA76A;letter-spacing:0.8px;border:none;")
         cl.addWidget(ct)
         self._pd_stats = QLabel("Duration: 00:00  ·  Clips: 0  ·  Captions: 0\nGPU Engine: OpenGL GLSL Shaders (36 FX Ready)")
         self._pd_stats.setWordWrap(True)
@@ -5818,7 +5842,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
             db.setCursor(Qt.PointingHandCursor)
             db.setStyleSheet(
                 "QPushButton{background:#1c2125;color:#cbd5e1;border:1px solid #30373d;border-radius:6px;padding:0 12px;font-weight:700;}"
-                "QPushButton:checked{background:#16D94A;color:#052e16;border-color:#16D94A;}"
+                "QPushButton:checked{background:#3BA166;color:#052e16;border-color:#3BA166;}"
             )
         dr_l.addWidget(self.td_dir_a)
         dr_l.addWidget(self.td_dir_b)
@@ -6534,7 +6558,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
             img.setStyleSheet("background:#000; border-radius:8px; padding:6px")
             v.addWidget(img)
         about = QLabel('<b>%s</b> v%s<br>%s<br><br><b>%s</b><br>%s <b>%s</b> - '
-                       '<a href="%s" style="color:#5BFF3A">youtube.com/@SaeedBwp</a>'
+                       '<a href="%s" style="color:#5DC387">youtube.com/@SaeedBwp</a>'
                        % (APP_NAME, __version__, tr("about_text"), tr("about_us"), tr("about_us_text"), AUTHOR,
                           CHANNEL_URL))
         if lang() in ("ur", "ar", "fa"):
@@ -6578,7 +6602,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         cp = QPushButton(tr("req_copy"))
         cp.clicked.connect(self.copy_request)
         v.addLayout(h(cp, "stretch", send))
-        alt = QLabel('<a href="%s" style="color:#5BFF3A">%s</a>' % (CHANNEL_URL, tr("req_youtube")))
+        alt = QLabel('<a href="%s" style="color:#5DC387">%s</a>' % (CHANNEL_URL, tr("req_youtube")))
         alt.setOpenExternalLinks(True)
         alt.setWordWrap(True)
         alt.setObjectName("hint")
@@ -6636,9 +6660,9 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         self.tl_drop_btn.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         self.tl_drop_btn.setToolTip(tr("timelines"))
         self.tl_drop_btn.setStyleSheet(
-            "QToolButton{background:#123D27;color:#F1F3F5;border:1px solid #247D45;border-radius:6px;"
+            "QToolButton{background:#123D27;color:#F1F3F5;border:1px solid #2B764A;border-radius:6px;"
             "padding:3px 10px;font-size:11.5px;font-weight:600;}"
-            "QToolButton:hover{background:#174B30;border-color:#20D95B;}"
+            "QToolButton:hover{background:#174B30;border-color:#3EA76A;}"
         )
         self.tl_drop_btn.clicked.connect(
             lambda: self._tl_tab_menu(self.tl_cur, self.tl_drop_btn.mapToGlobal(self.tl_drop_btn.rect().bottomLeft()), True))
@@ -6649,7 +6673,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         add.setFixedSize(26, 26)
         add.setStyleSheet(
             "QToolButton{background:#252C34;border:1px solid #343D47;border-radius:6px;padding:0;}"
-            "QToolButton:hover{background:#2C353F;border-color:#247D45;}"
+            "QToolButton:hover{background:#2C353F;border-color:#2B764A;}"
         )
         add.clicked.connect(self.new_timeline)
         hb.addWidget(self.tl_drop_btn)
@@ -6908,8 +6932,8 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
             "QToolButton{background:#252C34;color:#A0A9B4;"
             "border:1px solid #343D47;border-radius:6px;padding:2px 3px;font-size:10px;font-weight:600;}"
             "QToolButton:hover{background:#2C353F;color:#F1F3F5;border-color:#44505E;}"
-            "QToolButton:pressed{background:#123D27;border-color:#247D45;}"
-            "QToolButton:checked{background:#123D27;color:#20D95B;border:1px solid #247D45;}"
+            "QToolButton:pressed{background:#123D27;border-color:#2B764A;}"
+            "QToolButton:checked{background:#123D27;color:#3EA76A;border:1px solid #2B764A;}"
             "QToolButton:disabled{color:#5A6470;border-color:#2A313A;background:#1D2229;}"
             "QToolButton::menu-indicator{image:none;width:0;}"
         )
@@ -6918,12 +6942,12 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
             "QToolButton{background:#252C34;color:#A0A9B4;border:1px solid #343D47;border-radius:6px;"
             "padding:0 8px;font-size:10.5px;font-weight:600;}"
             "QToolButton:hover{border-color:#44505E;color:#F1F3F5;}"
-            "QToolButton:checked{background:#123D27;color:#20D95B;border:1px solid #247D45;}"
+            "QToolButton:checked{background:#123D27;color:#3EA76A;border:1px solid #2B764A;}"
         )
         slider_css = (
             "QSlider::groove:horizontal{height:4px;background:#343D47;border-radius:2px;}"
-            "QSlider::sub-page:horizontal{background:#20D95B;border-radius:2px;}"
-            "QSlider::handle:horizontal{background:#F1F3F5;width:11px;height:11px;margin:-4px 0;border-radius:5px;border:1px solid #20D95B;}"
+            "QSlider::sub-page:horizontal{background:#3EA76A;border-radius:2px;}"
+            "QSlider::handle:horizontal{background:#F1F3F5;width:11px;height:11px;margin:-4px 0;border-radius:5px;border:1px solid #3EA76A;}"
         )
 
         # Centralized No-Duplicate Tool Registry (unique id; bar=True -> main toolbar, bar=False -> More menu ONLY)
@@ -7060,7 +7084,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
                        "filler_tool", "remove_bg", "auto_adjust", "enhance_visual", "extract_audio", "enhance_audio"):
                 self.quick_btns[tid] = act
         more_menu.addSeparator()
-        for key, sc, default in (("preview_axis", "S", False), ("safe_zone", "", False), ("cat_playhead", "", True)):
+        for key, sc, default in (("preview_axis", "S", False), ("safe_zone", "", False), ("cat_playhead", "", False)):
             lbl_txt = "Cat Playhead" if key == "cat_playhead" else ("%s%s" % (tr(key), ("  (%s)" % sc) if sc else ""))
             act = more_menu.addAction(lbl_txt)
             act.setCheckable(True)
@@ -7340,6 +7364,8 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         # tracks scroll vertically (heads follow the scrollbar), so the timeline no longer forces
         # every track to be visible and the editor fits 1366x768 / 1280x720 screens
         self.tl_scroll.setMinimumHeight(150)
+        from .widgets import ResizeRelay
+        self._tl_vp_relay = ResizeRelay(self.tl_scroll.viewport(), self.tl._resize)
         from .widgets import TrackHeads
         self.heads = TrackHeads(self.tl, self.tl_scroll)
         self.heads.toggled.connect(self._track_toggle)
@@ -7354,7 +7380,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         v.addWidget(row, 1)
         from .widgets import CatPlayheadOverlay
         self.cat_ph = CatPlayheadOverlay(f, self.tl, self.tl_scroll, self.heads, row)
-        self.cat_ph.set_enabled(bool(self.settings.get("cat_playhead", True)))
+        self.cat_ph.set_enabled(bool(self.settings.get("cat_playhead", False)))
         self.tl_scroll.horizontalScrollBar().valueChanged.connect(lambda _v: self.cat_ph.sync_pos())
         self.tl.zoomed.connect(lambda _p: self.cat_ph.sync_pos())
         self.tl_info_lbl = QLabel("Duration: 0m 00s  |  Selected: --  |  Clips: 0")
@@ -11551,7 +11577,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
             btn.setCheckable(True)
             btn.setStyleSheet(
                 "QPushButton{padding:2px 7px;border-radius:6px;background:#1e293b;color:#e2e8f0;font-size:11px;border:1px solid #334155;}"
-                "QPushButton:checked{background:#16d94a;color:#042611;font-weight:700;border-color:#16d94a;}"
+                "QPushButton:checked{background:#3BA166;color:#042611;font-weight:700;border-color:#3BA166;}"
             )
             btn.clicked.connect(lambda _chk=False, wi=idx, _b=btn: self._pick_cap_word(wi, _b))
             self.cap_words_lay.addWidget(btn)
@@ -11799,11 +11825,11 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
             adv = getattr(self, "_advice", None)
             if adv and adv["model"] == name and self.settings.get("pc_tips", True):
                 nl.setText(note + "   ⭐ " + tr("tip_best"))
-                nl.setStyleSheet("color:#5BFF3A")
+                nl.setStyleSheet("color:#5DC387")
             self.models_box.addWidget(nl, r, 2)
             if name in inst:
                 ok = QLabel("✔ " + tr("installed"))
-                ok.setStyleSheet("color:#2EF07A")
+                ok.setStyleSheet("color:#4BBC7A")
                 self.models_box.addWidget(ok, r, 3)
                 d = QPushButton(tr("delete"))
                 d.clicked.connect(lambda _=False, n=name: self._delete_model(n))
@@ -11846,7 +11872,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
             lines.append("<span style='color:#ffb347'>⚠ %s</span>" % (tr("tip_need_model").format(model=name)
                                                                       if kind == "model" else tr("tip_need_gpu")))
         if cur_ok and not adv["missing"]:
-            lines.append("<span style='color:#5BFF3A'>✔ %s</span>" % tr("tip_ok"))
+            lines.append("<span style='color:#5DC387'>✔ %s</span>" % tr("tip_ok"))
         html = "<br>".join(lines)
         self.tip_lbl.setText(html)
         self.tip_box.setVisible(on and not (cur_ok and not adv["missing"]))
@@ -12682,9 +12708,9 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
                 mb.setTextInteractionFlags(Qt.TextBrowserInteraction)
                 mb.setText(
                     "%s<br><br>Manual download:<br>"
-                    '<a style="color:#3FD425;" href="https://saeedai.com/free-auto-caption-generator/">'
+                    '<a style="color:#3EA76A;" href="https://saeedai.com/free-auto-caption-generator/">'
                     "https://saeedai.com/free-auto-caption-generator/</a><br><br>"
-                    'YouTube: <a style="color:#3FD425;" href="https://www.youtube.com/@SaeedBwp">'
+                    'YouTube: <a style="color:#3EA76A;" href="https://www.youtube.com/@SaeedBwp">'
                     "youtube.com/@SaeedBwp</a><br><br>"
                     "<span style='color:#9a9a9a;font-size:11px;'>%s</span>"
                     % (html.escape(tr("upd_offline")), html.escape(msg[:200]))
@@ -13040,8 +13066,8 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
             return
         lvl = s.get("protection_level", "NORMAL")
         avail = s.get("ram_avail_gb", 0.0)
-        fg = {"NORMAL": "#16D94A", "RECOVERY": "#22D3EE", "WARNING": "#FBBF24",
-              "HIGH_PRESSURE": "#FB923C", "CRITICAL": "#F87171"}.get(lvl, "#16D94A")
+        fg = {"NORMAL": "#3BA166", "RECOVERY": "#22D3EE", "WARNING": "#FBBF24",
+              "HIGH_PRESSURE": "#FB923C", "CRITICAL": "#F87171"}.get(lvl, "#3BA166")
         self.guardian_btn.setText(f"🛡 {lvl[:4]} · {avail:.1f}GB")
         self.guardian_btn.setStyleSheet(
             f"QPushButton{{background:#151F1C;color:{fg};border:1px solid {fg};border-radius:5px;padding:3px 9px;font-size:11px;font-weight:600;}}"
@@ -13194,7 +13220,7 @@ class GreenExportBar(QWidget):
             fw = max(r.height() * 0.7, r.width() * frac)
             fr = QRectF(r.left() + 1, r.top() + 1, min(r.width() - 2, fw), r.height() - 2)
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor("#16D94A"))
+            p.setBrush(QColor("#3BA166"))
             p.drawRoundedRect(fr, rad - 1, rad - 1)
         pct = int(round(frac * 100))
         f = QFont(self.font())
@@ -13265,7 +13291,7 @@ class ExportDialog(QDialog):
             }
             #expAiCard {
                 background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #192B25,stop:0.35 #15211E,stop:1 #121A18);
-                border: 1px solid #247D45; border-top: 1px solid #38B866; border-radius: 9px;
+                border: 1px solid #2B764A; border-top: 1px solid #3CA166; border-radius: 9px;
             }
             #expBottom {
                 background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #1A212B,stop:1 #11161D);
@@ -13285,21 +13311,21 @@ class ExportDialog(QDialog):
             ExportDialog QComboBox QAbstractItemView {
                 background: #1B232E; color: #F1F3F5; border: 1px solid #344152;
                 border-radius: 7px; padding: 4px; outline: 0;
-                selection-background-color: #123D27; selection-color: #20D95B;
+                selection-background-color: #123D27; selection-color: #3EA76A;
             }
             ExportDialog QComboBox QAbstractItemView::item {
                 min-height: 26px; padding: 3px 10px;
             }
-            ExportDialog QComboBox:focus, ExportDialog QLineEdit:focus { border-color: #20D95B; }
+            ExportDialog QComboBox:focus, ExportDialog QLineEdit:focus { border-color: #3EA76A; }
             ExportDialog QComboBox:disabled { color: #687788; background: #131820; }
             QPushButton#expGreenBtn {
-                background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #34EE6F,stop:0.55 #1ED157,stop:1 #12AC43);
-                color: #042611; border: 1px solid #149A3E; border-top: 1px solid #7AF8A3; border-bottom: 1px solid #0C6B2A;
+                background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #4DBD7C,stop:0.55 #3BA166,stop:1 #338B58);
+                color: #042611; border: 1px solid #2F7F50; border-top: 1px solid #83D1A4; border-bottom: 1px solid #0C6B2A;
                 border-radius: 7px; font-weight: 700; font-size: 12px; padding: 0 16px; min-height: 32px;
             }
             QPushButton#expGreenBtn:hover {
-                background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #4CF582,stop:0.55 #28DF63,stop:1 #18BD4D);
-                border-top: 1px solid #A4FBC0;
+                background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #62C58B,stop:0.55 #41B170,stop:1 #3A9B62);
+                border-top: 1px solid #BAE5CC;
             }
             QPushButton#expGreenBtn:disabled { background: #1B2C22; color: #6B7C73; border-color: #253A2E; }
             QPushButton#expDarkBtn {
@@ -13322,7 +13348,7 @@ class ExportDialog(QDialog):
                 border: 1.5px solid #3C4B5E; background: #0E1319;
             }
             QCheckBox#expCheck::indicator:checked {
-                background: #20D95B; border-color: #20D95B;
+                background: #3EA76A; border-color: #3EA76A;
             }
             QCheckBox#expCheck:disabled { color: #687788; }
         """)
@@ -13380,7 +13406,7 @@ class ExportDialog(QDialog):
         # Top badge bar inside preview card
         p_top = QHBoxLayout()
         p_badge = QLabel("Preview")
-        p_badge.setStyleSheet("background:#16D94A;color:#06130A;font-size:10px;font-weight:700;border-radius:4px;padding:2px 8px;")
+        p_badge.setStyleSheet("background:#3BA166;color:#06130A;font-size:10px;font-weight:700;border-radius:4px;padding:2px 8px;")
         self.prev_dim_badge = QLabel("")
         self.prev_dim_badge.setStyleSheet("background:#101416;color:#F5F7F6;border:1px solid #285D49;font-size:10px;font-weight:600;border-radius:4px;padding:2px 8px;")
         p_top.addWidget(p_badge)
@@ -13458,7 +13484,7 @@ class ExportDialog(QDialog):
         rl.setContentsMargins(0, 0, 0, 0)
         rl.setSpacing(8)
 
-        def _card(title_txt, obj_name="expCard", right_widget=None, icon_name=None, icon_col="#20D95B"):
+        def _card(title_txt, obj_name="expCard", right_widget=None, icon_name=None, icon_col="#3EA76A"):
             c = QFrame()
             c.setObjectName(obj_name)
             cl = QVBoxLayout(c)
@@ -13525,11 +13551,11 @@ class ExportDialog(QDialog):
         ai_row = QHBoxLayout()
         ai_row.setSpacing(10)
         ai_ic = QLabel()
-        ai_ic.setPixmap(ui_pixmap("gpu", "#20D95B", 18))
+        ai_ic.setPixmap(ui_pixmap("gpu", "#3EA76A", 18))
         ai_ic.setFixedSize(20, 20)
         ai_row.addWidget(ai_ic, 0, Qt.AlignVCenter)
         ai_title = QLabel("AI Engine /\nHardware")
-        ai_title.setStyleSheet("font-size:11.5px;font-weight:700;color:#20D95B;")
+        ai_title.setStyleSheet("font-size:11.5px;font-weight:700;color:#3EA76A;")
         ai_row.addWidget(ai_title)
 
         def _metric_col(hdr_txt):

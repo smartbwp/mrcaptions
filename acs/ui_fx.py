@@ -228,7 +228,7 @@ class FxGridDelegate(QStyledItemDelegate):
         if sel:
             bx, by = tr_rect.right() - 10, tr_rect.top() + 10
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor("#16D94A"))
+            p.setBrush(QColor("#3BA166"))
             p.drawEllipse(QPointF(bx, by), 8.0, 8.0)
             chk = QPainterPath(QPointF(bx - 3.5, by + 0.5))
             chk.lineTo(bx - 1.0, by + 3.0)
@@ -798,7 +798,7 @@ class FxMixin:
 
         hdr = QHBoxLayout()
         bh = QLabel("BASIC")
-        bh.setStyleSheet("color:#16D94A;font-weight:bold;font-size:11px;letter-spacing:0.8px;")
+        bh.setStyleSheet("color:#3BA166;font-weight:bold;font-size:11px;letter-spacing:0.8px;")
         hdr.addWidget(bh)
         hdr.addStretch(1)
         self.dfx_enabled = QCheckBox("Enabled")
@@ -873,7 +873,7 @@ class FxMixin:
         amv.setContentsMargins(10, 8, 10, 10)
         amv.setSpacing(6)
         amh = QLabel("ANIMATION")
-        amh.setStyleSheet("color:#16D94A;font-weight:bold;font-size:11px;letter-spacing:0.8px;")
+        amh.setStyleSheet("color:#3BA166;font-weight:bold;font-size:11px;letter-spacing:0.8px;")
         amv.addWidget(amh)
 
         am_row = QHBoxLayout()
@@ -938,7 +938,7 @@ class FxMixin:
         av.setContentsMargins(10, 8, 10, 10)
         av.setSpacing(6)
         ah = QLabel("ADVANCED")
-        ah.setStyleSheet("color:#16D94A;font-weight:bold;font-size:11px;letter-spacing:0.8px;")
+        ah.setStyleSheet("color:#3BA166;font-weight:bold;font-size:11px;letter-spacing:0.8px;")
         av.addWidget(ah)
         self.dfx_adv_host = QWidget()
         self.dfx_adv_layout = QVBoxLayout(self.dfx_adv_host)

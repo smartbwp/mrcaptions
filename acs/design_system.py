@@ -24,15 +24,15 @@ BORDER = "#343D47"
 BORDER_SOFT = "#2B333D"
 BORDER_HOVER = "#44505E"
 
-ACCENT_GREEN = "#20D95B"    # primary brand green
-ACCENT_GREEN_HOVER = "#18BE4D"
+ACCENT_GREEN = "#3EA76A"    # primary brand green
+ACCENT_GREEN_HOVER = "#3A9C63"
 ACCENT_GREEN_DARK = "#062612"
 ACCENT_GREEN_TINT = "#123D27"
-ACCENT_GREEN_BORDER = "#247D45"
-ACCENT_CYAN = "#20D95B"     # unified brand green (no competing cyan theme)
+ACCENT_GREEN_BORDER = "#2B764A"
+ACCENT_CYAN = "#3EA76A"     # unified brand green (no competing cyan theme)
 ACCENT_CYAN_TINT = "#123D27"
 
-TEXT_PRIMARY = "#F1F3F5"
+TEXT_PRIMARY = "#E4E8EC"   # soft white: easier on the eyes than pure white on near-black
 TEXT_SECONDARY = "#A0A9B4"
 TEXT_MUTED = "#737E8A"
 
@@ -48,15 +48,15 @@ TL_TICK = "#3E4856"
 TL_TICK_TEXT = "#8B95A5"
 TL_VIDEO = "#212731"        # video clips: crisp slate-obsidian with thumbnails
 TL_AUDIO = "#12261C"        # audio clips: deep emerald
-TL_WAVE = "#20D95B"         # crisp emerald waveform
+TL_WAVE = "#3EA76A"         # crisp emerald waveform
 TL_CAPTION = "#165C32"      # refined emerald caption pills
-TL_CAPTION_SEL = "#1E7D44"
+TL_CAPTION_SEL = "#2A7148"
 TL_CLIP_EDGE = "#0B0D11"
 TL_SELECT = ACCENT_GREEN
 
 ERR = "#EF4444"
 WARN = "#F59E0B"
-OK = "#16D94A"
+OK = "#3BA166"
 
 # ------------------------------------------------------------------ Layout Tokens
 SIDEBAR_W = 148
@@ -114,18 +114,18 @@ def section_heading_css() -> str:
 
 
 def global_qss() -> str:
-    """CapCut-inspired Pro Obsidian-Graphite Theme with MrCaptions Signature Emerald Green (#20D95B).
+    """CapCut-inspired Pro Obsidian-Graphite Theme with MrCaptions Signature Emerald Green (#3EA76A).
     Razor-sharp flat-modern surfaces, crisp 1px dividers, zero heavy 3D clutter, fast pure QSS for low-end PCs."""
     btn_grad = "#21262E"
     btn_grad_hover = "#2A313C"
-    acc_grad = "qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #24E061, stop:1 #1AC751)"
-    acc_grad_hover = "qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #32EB6E, stop:1 #22D359)"
+    acc_grad = "qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #41AF6E, stop:1 #3A9C63)"
+    acc_grad_hover = "qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #4ABC7A, stop:1 #3DA568)"
     panel_3d = "#161A20"
     hdr_3d = "#13161C"
     inp_3d = "#12151B"
     return f"""
 * {{ color: {TEXT_PRIMARY}; font-size: 12.5px; }}
-QMainWindow, QDialog {{ background: #0E1014; }}
+QMainWindow, QDialog {{ background: #13161B; }}
 QFrame#panel {{ background: {panel_3d}; border: 1px solid #242B35; border-radius: 8px; }}
 QFrame#panelLeft {{ background: {panel_3d}; border: 1px solid #242B35; border-radius: 8px; }}
 QFrame#panelPlayer {{ background: #090B0E; border: 1px solid #222832; border-radius: 8px; }}
@@ -169,17 +169,17 @@ QPushButton:pressed, QToolButton:pressed {{
 QPushButton:focus, QToolButton:focus {{ border-color: {ACCENT_GREEN}; }}
 QPushButton:checked {{
   background: #143D26;
-  border: 1px solid #247D45; color: {ACCENT_GREEN};
+  border: 1px solid #2B764A; color: {ACCENT_GREEN};
 }}
 QPushButton:disabled, QToolButton:disabled {{ color: {TEXT_MUTED}; background: #181D24; border-color: #242C36; }}
 
 QPushButton#accent {{
   background: {acc_grad}; color: {ACCENT_GREEN_DARK};
-  border: 1px solid #1BB84E;
+  border: 1px solid #399A61;
   font-weight: 700; border-radius: 7px;
 }}
-QPushButton#accent:hover {{ background: {acc_grad_hover}; border-color: #2BE066; }}
-QPushButton#accent:pressed {{ background: #17B248; }}
+QPushButton#accent:hover {{ background: {acc_grad_hover}; border-color: #42B371; }}
+QPushButton#accent:pressed {{ background: #36935D; }}
 QPushButton#accent:disabled {{ background: #163b21; color: #64748b; border-color: #163b21; }}
 
 QPushButton#secondary {{ background: {btn_grad}; color: {TEXT_PRIMARY}; border: 1px solid {BORDER}; font-weight: 600; }}
@@ -330,11 +330,11 @@ QToolButton#menubtn {{ background: transparent; border: none; padding: 5px 10px;
 QToolButton#menubtn:hover, QToolButton#menubtn:open {{ background: {BG_HOVER}; }}
 
 QPushButton#playbig {{
-  background: {acc_grad}; color: {ACCENT_GREEN_DARK}; border: 1px solid #12B83F; border-radius: 19px;
+  background: {acc_grad}; color: {ACCENT_GREEN_DARK}; border: 1px solid #37935D; border-radius: 19px;
   min-width: 38px; max-width: 38px; min-height: 38px; max-height: 38px; font-size: 15px; padding: 0;
 }}
 QPushButton#playbig:hover {{ background: {acc_grad_hover}; border-color: {ACCENT_GREEN_HOVER}; }}
-QPushButton#playbig:pressed {{ background: #12B83F; }}
+QPushButton#playbig:pressed {{ background: #37935D; }}
 QPushButton#foldhead, QPushButton#foldhead:checked {{
   background: transparent; border: none; font-weight: 700; font-size: 12.5px; text-align: left; padding: 5px 0; min-height: 0;
   color: {TEXT_PRIMARY};
@@ -377,13 +377,13 @@ QMessageBox QPushButton:hover {{
   border-color: {ACCENT_GREEN};
 }}
 QMessageBox QPushButton:default {{
-  background: #20D95B;
+  background: #3EA76A;
   color: #04240F;
-  border: 1px solid #3CF076;
+  border: 1px solid #54C081;
   font-weight: 700;
 }}
 QMessageBox QPushButton:default:hover {{
-  background: #3CF076;
+  background: #54C081;
 }}
 QInputDialog {{
   background: #13171F;
@@ -794,24 +794,48 @@ class ResponsiveToolButtons(QObject):
             b.setAccessibleName(b.text())
         host.installEventFilter(self)
 
-    def _measure_full(self):
+    _SMALL_CSS = "QToolButton{font-size:9.5px;padding:2px 1px;}"
+
+    def _texts(self, b):
+        full = b.property("fullText") or b.text()
+        if not b.property("fullText"):
+            b.setProperty("fullText", full)
+        return full, (b.property("shortText") or full)
+
+    def _measure(self, tier):
         total = 0
         for b in self._btns:
-            st = b.toolButtonStyle()
+            st, css, txt = b.toolButtonStyle(), b.styleSheet(), b.text()
+            full, short = self._texts(b)
             b.setToolButtonStyle(self._full)
+            b.setStyleSheet(self._SMALL_CSS if tier else "")
+            b.setText(short if tier == 2 else full)
             total += b.sizeHint().width() + 3
             b.setToolButtonStyle(st)
+            b.setStyleSheet(css)
+            b.setText(txt)
         return total + self._spare
 
+    def _measure_full(self):
+        return self._measure(0)
+
     def apply(self, width: int):
+        # Steps instead of jumping straight to bare icons: full labels, smaller labels, short labels,
+        # and icons only when even short labels cannot fit (unlabeled icons were hard to tell apart).
         if self._full_w is None:
-            self._full_w = self._measure_full()
-        compact = width < self._full_w
-        if compact == self.compact and self._btns and self._btns[0].toolButtonStyle() == (Qt.ToolButtonIconOnly if compact else self._full):
+            self._full_w = self._measure(0)
+            self._small_w = self._measure(1)
+            self._short_w = self._measure(2)
+        tier = 0 if width >= self._full_w else (1 if width >= self._small_w else (2 if width >= self._short_w else 3))
+        if tier == getattr(self, "_tier", None):
             return
-        self.compact = compact
+        self._tier = tier
+        self.compact = tier == 3
         for b in self._btns:
-            b.setToolButtonStyle(Qt.ToolButtonIconOnly if compact else self._full)
+            full, short = self._texts(b)
+            b.setText(short if tier == 2 else full)
+            b.setToolButtonStyle(Qt.ToolButtonIconOnly if tier == 3 else self._full)
+            b.setStyleSheet(self._SMALL_CSS if tier in (1, 2) else "")
 
     def eventFilter(self, obj, ev):
         from PySide6.QtCore import QEvent

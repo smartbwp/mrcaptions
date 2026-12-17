@@ -112,7 +112,7 @@ class LibraryCardDelegate(QStyledItemDelegate):
         if sel:
             bx, by = tr_rect.right() - 10, tr_rect.top() + 10
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor("#16D94A"))
+            p.setBrush(QColor("#3BA166"))
             p.drawEllipse(QPointF(bx, by), 8.0, 8.0)
             chk = QPainterPath(QPointF(bx - 3.5, by + 0.5))
             chk.lineTo(bx - 1.0, by + 3.0)

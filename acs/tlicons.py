@@ -2,8 +2,8 @@
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap
 
-CYAN = QColor("#20D95B")
-GREEN = QColor("#20D95B")
+CYAN = QColor("#3EA76A")
+GREEN = QColor("#3EA76A")
 MUTED = QColor("#B4C0CE")
 
 
@@ -369,7 +369,7 @@ def _draw_nav(p, name, col):
 
 
 def nav_check_icon(name, size=20):
-    """QIcon with Off (muted) and On (green #5BFF3A) states for top navigation tabs."""
+    """QIcon with Off (muted) and On (green #5DC387) states for top navigation tabs."""
     key = ("nav", name, size)
     if key in _CACHE:
         return _CACHE[key]

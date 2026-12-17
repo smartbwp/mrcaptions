@@ -27,7 +27,7 @@ class SystemGuardianDialog(QDialog):
             QLabel#sgK { color: #A7B2AD; font-size: 11px; }
             QLabel#sgV { color: #F5F7F6; font-size: 12px; font-weight: 600; }
             QPushButton#sgGreen {
-                background: #16A34A; color: #FFFFFF; border: none; border-radius: 6px;
+                background: #328755; color: #FFFFFF; border: none; border-radius: 6px;
                 padding: 5px 12px; font-weight: 600; min-height: 28px;
             }
             QPushButton#sgGreen:hover { background: #15803D; }
@@ -35,7 +35,7 @@ class SystemGuardianDialog(QDialog):
                 background: #20252B; color: #F5F7F6; border: 1px solid #343A40; border-radius: 6px;
                 padding: 5px 10px; min-height: 28px;
             }
-            QPushButton#sgDark:hover { border-color: #16D94A; }
+            QPushButton#sgDark:hover { border-color: #3BA166; }
             QPlainTextEdit { background: #0E1315; color: #D4DCD8; border: 1px solid #285D49; border-radius: 6px; font-family: Consolas, monospace; font-size: 11px; }
         """)
 
@@ -48,7 +48,7 @@ class SystemGuardianDialog(QDialog):
         t = QLabel("🛡  MrCaptions System Guardian")
         t.setStyleSheet("font-size:16px;font-weight:700;color:#F5F7F6;")
         self.lvl_badge = QLabel("● NORMAL")
-        self.lvl_badge.setStyleSheet("background:#153624;color:#16D94A;border:1px solid #16D94A;border-radius:12px;padding:3px 12px;font-weight:700;font-size:11px;")
+        self.lvl_badge.setStyleSheet("background:#153624;color:#3BA166;border:1px solid #3BA166;border-radius:12px;padding:3px 12px;font-weight:700;font-size:11px;")
         self.reason_lbl = QLabel("System healthy")
         self.reason_lbl.setObjectName("sgK")
         hdr.addWidget(t)
@@ -190,13 +190,13 @@ class SystemGuardianDialog(QDialog):
             return
         lvl = s.get("protection_level", "NORMAL")
         cols = {
-            "NORMAL": ("#153624", "#16D94A"),
+            "NORMAL": ("#153624", "#3BA166"),
             "RECOVERY": ("#16333B", "#22D3EE"),
             "WARNING": ("#3B2D12", "#FBBF24"),
             "HIGH_PRESSURE": ("#422014", "#FB923C"),
             "CRITICAL": ("#47151A", "#F87171"),
         }
-        bg, fg = cols.get(lvl, ("#153624", "#16D94A"))
+        bg, fg = cols.get(lvl, ("#153624", "#3BA166"))
         self.lvl_badge.setText(f"● {lvl}")
         self.lvl_badge.setStyleSheet(f"background:{bg};color:{fg};border:1px solid {fg};border-radius:12px;padding:3px 12px;font-weight:700;font-size:11px;")
         self.reason_lbl.setText("; ".join(s.get("protection_reasons") or ["Healthy"]))

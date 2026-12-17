@@ -53,8 +53,8 @@ QComboBox {{ combobox-popup: 0; }}
 QComboBox::drop-down {{ border: none; width: 22px; }}
 QComboBox QAbstractItemView::item {{ min-height: 24px; padding: 3px 8px; }}
 QPushButton#create {{ font-size: 26px; font-weight: 700; color: #052e16; border: none; border-radius: 16px;
-  background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #5bff87, stop:0.5 {ACCENT_GREEN}, stop:1 #11b33c); }}
-QPushButton#create:hover {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #7dff9f, stop:0.5 #26eb5a, stop:1 {ACCENT_GREEN}); }}
+  background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #73CB98, stop:0.5 {ACCENT_GREEN}, stop:1 #358F5A); }}
+QPushButton#create:hover {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #8AD4A9, stop:0.5 #44B774, stop:1 {ACCENT_GREEN}); }}
 QToolButton#tile {{ background: {BG_CARD}; border: 1px solid {BORDER}; border-radius: 12px; padding: 12px;
   font-size: 14px; text-align: left; }}
 QToolButton#tile:hover {{ background: {ACCENT_GREEN_TINT}; border-color: {ACCENT_GREEN}; }}
@@ -149,7 +149,7 @@ def switch_qss():
             p.setRenderHint(QPainter.Antialiasing)
             p.setPen(Qt.NoPen)
             p.setOpacity(1.0 if en else 0.45)
-            p.setBrush(QColor("#2f7f22" if on is None else ("#5BFF3A" if on else "#4a4a4a")))
+            p.setBrush(QColor("#2B764A" if on is None else ("#5DC387" if on else "#4a4a4a")))
             p.drawRoundedRect(QRectF(2, 4, 64, 32), 16, 16)
             p.setBrush(QColor("#0d0d0d" if on else "#d9d9d9"))
             p.drawEllipse(QRectF(23 if on is None else (38 if on else 8), 9, 22, 22))  # mixed: knob in the middle
@@ -355,7 +355,7 @@ def main():
     pal = QPalette()
     for role, col in ((QPalette.Window, "#181818"), (QPalette.WindowText, "#e6e6e6"), (QPalette.Base, "#2b2b2b"),
                       (QPalette.AlternateBase, "#222222"), (QPalette.Text, "#e6e6e6"), (QPalette.Button, "#2f2f2f"),
-                      (QPalette.ButtonText, "#e6e6e6"), (QPalette.Highlight, "#3FD425"),
+                      (QPalette.ButtonText, "#e6e6e6"), (QPalette.Highlight, "#3EA76A"),
                       (QPalette.HighlightedText, "#ffffff"), (QPalette.ToolTipBase, "#2b2b2b"),
                       (QPalette.ToolTipText, "#e6e6e6"), (QPalette.PlaceholderText, "#888888")):
         pal.setColor(role, QColor(col))

@@ -3,7 +3,7 @@ from collections import OrderedDict
 import os
 import threading
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QThread, QTimer, Signal, QSize
+from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, QThread, QTimer, Signal, QSize
 from PySide6.QtGui import (QColor, QFont, QFontMetricsF, QImage, QLinearGradient, QPainter, QPen, QPixmap, QBrush,
                            QPainterPath)
 from PySide6.QtWidgets import QSizePolicy, QWidget
@@ -12,7 +12,7 @@ from . import captions as C
 from . import design_system as DS
 from .render import draw_caption, resolve
 
-ACCENT = QColor("#5BFF3A")
+ACCENT = QColor("#5DC387")
 
 
 class _FxPreviewWorker(QThread):
@@ -1321,10 +1321,10 @@ def template_thumb(tpl, opts, w=150, h=96, fav=False, dpr=1.0):
         br = QRectF(5, h - 17, bw, 13)
         is_em = "Emoji" in btxt
         is_wh = "Word" in btxt or "Kinetic" in btxt
-        p.setPen(QPen(QColor("#16D94A" if is_em else ("#12DCEB" if is_wh else "#475569")), 0.8))
+        p.setPen(QPen(QColor("#3BA166" if is_em else ("#12DCEB" if is_wh else "#475569")), 0.8))
         p.setBrush(QColor(8, 22, 16, 210) if is_em else (QColor(8, 24, 32, 210) if is_wh else QColor(18, 22, 28, 200)))
         p.drawRoundedRect(br, 4.0, 4.0)
-        p.setPen(QColor("#5BFF3A" if is_em else ("#67e8f9" if is_wh else "#cbd5e1")))
+        p.setPen(QColor("#5DC387" if is_em else ("#67e8f9" if is_wh else "#cbd5e1")))
         p.drawText(br, Qt.AlignCenter, btxt)
     if fav:
         p.setPen(QColor("#FFD54A"))
@@ -1353,6 +1353,20 @@ def Q_dur(c):
 def Q_speed(c):
     return float(c.get("speed") or 1.0)
 
+
+
+class ResizeRelay(QObject):
+    """Calls `fn` whenever the watched widget is resized (used to keep the timeline as wide as its view)."""
+
+    def __init__(self, watched, fn):
+        super().__init__(watched)
+        self._fn = fn
+        watched.installEventFilter(self)
+
+    def eventFilter(self, obj, ev):
+        if ev.type() == QEvent.Resize:
+            self._fn()
+        return False
 
 class Timeline(QWidget):
     """CapCut-like timeline: ruler, captions track, main video track (clips back to back), its linked audio
@@ -2246,7 +2260,9 @@ class Timeline(QWidget):
         w = int(max(self.duration, 1) * self.pps) + pad
         self.setMinimumWidth(w)
         vp = self.parent().height() if self.parent() is not None else 0
-        self.resize(w, max(vp, self.minimumHeight()))
+        # never narrower than the visible area: a short or empty edit left a bare strip to the right
+        vw = self.parent().width() if self.parent() is not None else 0
+        self.resize(max(w, vw), max(vp, self.minimumHeight()))
 
     def set_data(self, caps, duration, clips=None, aclips=None):
         # a list replaced (undo, load, captions re-made): its marks go (their objects are gone)
@@ -2411,9 +2427,9 @@ class Timeline(QWidget):
         r = ev.rect()
         p.fillRect(r, QColor(DS.TL_BG))
         if self.duration <= 0 and not self.clips and not self.aclips:
-            box = QRectF(30, self.CAP_Y, max(300, self.parent().width() - 60 if self.parent() else 600),
-                         self.SFX_Y + self.SFX_H - self.CAP_Y - 6)
-            p.setPen(QPen(QColor("#5BFF3A") if self.drop_hint else QColor("#3a3a3a"), 1, Qt.DashLine))
+            box = QRectF(20, self.CAP_Y + 4, max(300, self.width() - 40),
+                         max(60, min(self.height() - 12, self.SFX_Y + self.SFX_H) - self.CAP_Y - 8))
+            p.setPen(QPen(QColor("#5DC387") if self.drop_hint else QColor("#3a3a3a"), 1, Qt.DashLine))
             p.drawRect(box)
             p.setPen(QColor("#bdbdbd"))
             p.drawText(box, Qt.AlignCenter, "🎞  " + self.placeholder)
@@ -2515,7 +2531,7 @@ class Timeline(QWidget):
                 bx = x0 + 10 if i == 0 else x0
                 cy = self.VID_Y + self.VID_H / 2
                 p.setPen(QPen(QColor("#ffffff"), 2) if self.tsel == i else QPen(QColor("#111"), 1))
-                p.setBrush(QColor("#5BFF3A"))
+                p.setBrush(QColor("#5DC387"))
                 p.drawRoundedRect(QRectF(bx - 9, cy - 9, 18, 18), 4, 4)
                 bt = QPainterPath(QPointF(bx - 5, cy - 5))
                 bt.lineTo(bx + 5, cy + 5)
@@ -2585,7 +2601,7 @@ class Timeline(QWidget):
                     cy = y + oh / 2
                     bsel = self.tsel == ("a", j)
                     p.setPen(QPen(QColor("#ffffff"), 2) if bsel else QPen(QColor("#111"), 1))
-                    p.setBrush(QColor("#5BFF3A"))
+                    p.setBrush(QColor("#5DC387"))
                     p.drawRoundedRect(QRectF(bx - 9, cy - 9, 18, 18), 4, 4)
                     bt = QPainterPath(QPointF(bx - 5, cy - 5))
                     bt.lineTo(bx + 5, cy + 5)
@@ -2767,7 +2783,7 @@ class Timeline(QWidget):
             p.save()
             p.setPen(QPen(QColor(32, 217, 91, 90), 4.0))
             p.drawLine(QPointF(sx, self.RULER), QPointF(sx, self.height()))
-            p.setPen(QPen(QColor("#20D95B"), 1.4, Qt.DashLine))
+            p.setPen(QPen(QColor("#3EA76A"), 1.4, Qt.DashLine))
             p.drawLine(QPointF(sx, self.RULER), QPointF(sx, self.height()))
             p.restore()
         # playhead: CapCut-style razor-sharp white needle + emerald timecode pill
@@ -5206,7 +5222,7 @@ class LiquidFishBar(QWidget):
         else:
             bg = QLinearGradient(0.0, 0.0, w, 0.0)
             bg.setColorAt(0.0, QColor("#12DCEB"))
-            bg.setColorAt(1.0, QColor("#16D94A" if self._state == "completed" else "#3FD425"))
+            bg.setColorAt(1.0, QColor("#3BA166" if self._state == "completed" else "#3EA76A"))
             p.setPen(QPen(bg, 1.5))
         p.setBrush(Qt.NoBrush)
         p.drawRoundedRect(rect, rad, rad)
@@ -5284,7 +5300,7 @@ class CatPlayheadOverlay(QWidget):
         super().hideEvent(e)
 
     def sync_pos(self):
-        if not self.enabled or _CAT_PM is None or _CAT_PM.isNull():
+        if not self.enabled or _CAT_PM is None or _CAT_PM.isNull() or self.tl.duration <= 0:
             self.hide()
             return
         x_vp = self.tl.x_of(self.tl.t) - self.scroll.horizontalScrollBar().value()
@@ -5525,12 +5541,12 @@ class BlueOceanFishProgress(QWidget):
                 fg.setColorAt(1.0, QColor("#f59e0b"))
             elif self._state == self.STATE_COMPLETED:
                 fg.setColorAt(0.0, QColor("#06b6d4"))
-                fg.setColorAt(0.55, QColor("#10d981"))
-                fg.setColorAt(1.0, QColor("#00D94A"))
+                fg.setColorAt(0.55, QColor("#3A9C71"))
+                fg.setColorAt(1.0, QColor("#3A9C63"))
             else:
                 fg.setColorAt(0.0, QColor("#0284c7"))
                 fg.setColorAt(0.50, QColor("#14c8d8"))
-                fg.setColorAt(1.0, QColor("#00D94A"))
+                fg.setColorAt(1.0, QColor("#3A9C63"))
             p.fillRect(fill_rect, fg)
 
             # Subtle animated water shimmer wave strictly inside filled portion
@@ -5664,7 +5680,7 @@ class BlueOceanFishProgress(QWidget):
         # 4. Outer rounded capsule border (subtle neon-green accent by default)
         p.setClipping(False)
         b_col = {
-            self.STATE_COMPLETED: QColor("#00D94A"),
+            self.STATE_COMPLETED: QColor("#3A9C63"),
             self.STATE_FAILED: QColor("#ef4444"),
             self.STATE_PAUSED: QColor("#f59e0b"),
             self.STATE_CANCELLED: QColor("#f59e0b"),
