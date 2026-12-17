@@ -271,9 +271,11 @@ def _codec_flags(backend, codec, fast, quality, big, compress_lvl):
         if codec == "hevc_amf":
             v += ["-tag:v", "hvc1"]
         return v + ["-pix_fmt", "yuv420p"]
-    # Optimized CPU x264 fallback: veryfast + all CPU threads (2.5-3.5x faster than medium)
-    preset = "ultrafast" if fast else "veryfast"
-    crf = ("19" if fast else "18") if hi else "23"
+    # Optimized CPU x264 fallback: veryfast + all CPU threads (2.5-3.5x faster than medium). Fast = superfast,
+    # not ultrafast: ultrafast turns off CABAC and the deblocker, so a long video comes out 2-3x bigger (a 3-hour
+    # 720p export was heading for tens of GB) for little speed gained.
+    preset = "superfast" if fast else "veryfast"
+    crf = ("20" if fast else "18") if hi else "23"
     return ["-c:v", "libx264", "-profile:v", "high", "-preset", preset, "-crf", crf, "-threads", "0", "-pix_fmt", "yuv420p"]
 
 

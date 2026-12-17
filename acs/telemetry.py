@@ -300,35 +300,58 @@ def capture(event, properties=None, sync=False):
     return True
 
 
+_SENT_ERRORS = set()
+_MAX_ERRORS = 25  # per run: an error that repeats in a loop is reported once, not hundreds of times
+
+
+def _frames(tb_entries):
+    """PostHog Error Tracking frames (Python, oldest call first); only file names, never full paths."""
+    out = []
+    for fr in tb_entries[-30:]:
+        fn = fr.filename or ""
+        out.append({
+            "platform": "python",
+            "filename": os.path.basename(fn),
+            "abs_path": os.path.basename(fn),
+            "module": os.path.splitext(os.path.basename(fn))[0],
+            "function": fr.name or "",
+            "lineno": int(fr.lineno or 0),
+            "context_line": (fr.line or "")[:200],
+            "in_app": ("acs" in fn.replace("\\", "/").split("/")) or "mrcaptions" in fn.lower(),
+        })
+    return out
+
+
+def _exception_event(etype, emsg, frames, context, handled, tb_str, extra):
+    key = (etype, emsg[:80], frames[-1]["filename"] + ":%d" % frames[-1]["lineno"] if frames else "")
+    if key in _SENT_ERRORS or len(_SENT_ERRORS) >= _MAX_ERRORS:
+        return None
+    _SENT_ERRORS.add(key)
+    props = {
+        "$exception_list": [{
+            "type": etype,
+            "value": emsg or etype,
+            "mechanism": {"type": "generic", "handled": bool(handled), "synthetic": False},
+            "stacktrace": {"type": "raw", "frames": frames},
+        }],
+        "$exception_level": "error",
+        "error_context": context,
+        "traceback": tb_str,
+    }
+    if extra:
+        props.update(extra)
+    return props
+
+
 def capture_exception(exc_type, exc_value, exc_tb, context="unhandled", extra=None, sync=False):
-    """Send a structured PostHog $exception event for PostHog's Error Tracking dashboard."""
+    """Send a crash to PostHog Error Tracking: type, message and stack trace in the format it reads."""
     try:
         etype = getattr(exc_type, "__name__", str(exc_type))
         emsg = str(exc_value or "")[:500]
         tb_str = "".join(traceback.format_exception(exc_type, exc_value, exc_tb))[-3000:]
-        frames = []
-        if exc_tb is not None:
-            for fr in traceback.extract_tb(exc_tb)[-25:]:
-                frames.append({
-                    "filename": os.path.basename(fr.filename or ""),
-                    "function": fr.name or "",
-                    "lineno": fr.lineno or 0,
-                    "in_app": "acs" in (fr.filename or "").lower(),
-                })
-        props = {
-            "$exception_type": etype,
-            "$exception_message": emsg,
-            "$exception_list": [{
-                "type": etype,
-                "value": emsg,
-                "stacktrace": {"type": "raw", "frames": frames},
-            }],
-            "error_context": context,
-            "traceback": tb_str,
-        }
-        if extra:
-            props.update(extra)
-        return capture("$exception", props, sync=sync)
+        frames = _frames(traceback.extract_tb(exc_tb)) if exc_tb is not None else []
+        props = _exception_event(etype, emsg, frames, context, False, tb_str, extra)
+        return capture("$exception", props, sync=sync) if props else False
     except Exception:
         return False
 
@@ -338,19 +361,13 @@ def capture_error(context, message, extra=None):
     msg = str(message or "")[:500]
     if not msg or "cancel" in msg.lower():
         return False
-    props = {
-        "$exception_type": f"AppError:{context}",
-        "$exception_message": msg,
-        "$exception_list": [{
-            "type": f"AppError:{context}",
-            "value": msg,
-            "stacktrace": {"type": "raw", "frames": []},
-        }],
-        "error_context": context,
-    }
-    if extra:
-        props.update(extra)
-    return capture("$exception", props, sync=False)
+    try:
+        etype = "AppError:%s" % context
+        stack = traceback.extract_stack()[:-1]  # where the error was reported (the worker's own trace is in msg)
+        props = _exception_event(etype, msg, _frames(stack), context, True, msg[-3000:], extra)
+        return capture("$exception", props, sync=False) if props else False
+    except Exception:
+        return False
 
 
 def _heartbeat_loop():

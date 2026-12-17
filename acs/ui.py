@@ -732,6 +732,9 @@ class Bridge(QObject):
     failed = Signal(str)
 
 
+from .notify import missing as notify_missing, notify  # noqa: E402
+
+
 def run_bg(fn, bridge):
     def wrap():
         try:
@@ -946,6 +949,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         else:
             self.show_home(save=False)
         QTimer.singleShot(4000, self, lambda: self.check_updates(silent=True))
+        QTimer.singleShot(1500, self, self._check_tools)
         QTimer.singleShot(1200, self, self._offer_shortcut)
         from .system_guardian import GUARDIAN
         from .recovery_manager import RECOVERY
@@ -4429,7 +4433,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         self.vname = QComboBox()
         self.vname.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self._fish_popular = []
-        vclone_btn = QToolButton()
+        vclone_btn = self.vclone_btn = QToolButton()
         vclone_btn.setText("🎙 Clone...")
         vclone_btn.setToolTip("Clone any voice from a 5-25s audio/video sample")
         vclone_btn.clicked.connect(self._clone_voice_dlg)
@@ -4615,6 +4619,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         name, ok = QInputDialog.getText(self, "Clone Voice", "Name for this cloned voice:", text="My Voice")
         if not ok or not name.strip():
             return
+        ref_txt = ""
         if is_fish:
             ref_txt, ok2 = QInputDialog.getText(
                 self, "Clone Voice (Fish Audio)",
@@ -4622,33 +4627,55 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
                 text="")
             if not ok2:
                 return
-            from . import fish_audio
-            try:
-                prof = fish_audio.create_clone(name.strip(), p, ref_txt.strip())
-                self._vname_fill()
-                idx = self.vname.findData("fishclone:" + prof["name"])
-                if idx >= 0:
-                    self.vname.setCurrentIndex(idx)
-                msg = f"Fish Audio voice cloned: {prof['name']} (ready to generate speech!)"
-                self.vlog.setText("✔ " + msg)
-                QMessageBox.information(self, "Clone Voice", msg)
-            except Exception as e:
-                QMessageBox.warning(self, "Clone Voice", str(e))
+        if self.voice_busy:
             return
-        from . import voiceclone
-        try:
-            prof = voiceclone.create_clone(name.strip(), p)
+        # the sample is cut and analysed off the UI thread, with a busy bar, so the app never freezes here
+        self.voice_busy = True
+        self.vclone_btn.setEnabled(False)
+        self.vgen.setEnabled(False)
+        self.vprog.setRange(0, 0)
+        self.vprog.show()
+        self.vlog.setText("🎙 Cloning voice from %s ..." % os.path.basename(p))
+        br = Bridge(self)
+
+        def job():
+            if is_fish:
+                from . import fish_audio
+                return "fishclone:", fish_audio.create_clone(name.strip(), p, ref_txt.strip())
+            from . import voiceclone
+            return "clone:", voiceclone.create_clone(name.strip(), p)
+
+        def end():
+            self.voice_busy = False
+            self.vclone_btn.setEnabled(True)
+            self.vgen.setEnabled(True)
+            self.vprog.setRange(0, 1000)
+            self.vprog.hide()
+
+        def done(res):
+            end()
+            kind, prof = res
             self._vname_fill()
-            idx = self.vname.findData("clone:" + prof["name"])
+            idx = self.vname.findData(kind + prof["name"])
             if idx >= 0:
                 self.vname.setCurrentIndex(idx)
-            msg = "Voice cloned: %s (base: %s, pitch: %g Hz)" % (prof["name"], prof["base"], prof["f0"])
+            if kind == "fishclone:":
+                msg = f"Fish Audio voice cloned: {prof['name']} (ready to generate speech!)"
+            else:
+                msg = "Voice cloned: %s (base: %s, pitch: %g Hz)" % (prof["name"], prof["base"], prof["f0"])
             self.vlog.setText("✔ " + msg)
-            if not tts.installed():
+            if kind == "clone:" and not tts.installed():
                 msg += "\n\nNote: Download the Libra-TTS voice model in the Voice tab (or Models) to generate speech with it."
-            QMessageBox.information(self, "Clone Voice", msg)
-        except Exception as e:
-            QMessageBox.warning(self, "Clone Voice", str(e))
+            notify(self, "Voice cloned", msg, "ok")
+
+        def failed(m):
+            end()
+            self.vlog.setText("✖ " + m[:300])
+            QMessageBox.warning(self, "Clone Voice", m[:600])
+        br.done.connect(done)
+        br.failed.connect(failed)
+        self._vcbr = br
+        run_bg(job, br)
 
     def _delete_cloned_voice(self):
         data = self.vname.currentData() or ""
@@ -4674,6 +4701,10 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
             QMessageBox.information(self, tr("app"), tr("voice_text"))
             return
         is_fish = hasattr(self, "vengine") and self.vengine.currentData() == "fish"
+        if not is_fish and not tts.installed():
+            self.refresh_voice()
+            self._need_voice_model(then=self.make_voice)
+            return
         self.settings.update(
             voice_engine="fish" if is_fish else "libra",
             voice_text=text[:20000],
@@ -4729,9 +4760,12 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
             base_v = cprof["base"] if cprof else voice
             a, sr = tts.synthesize(text, lang, base_v, style, pace, on_progress=br.progress.emit,
                                    cancel=self.voice_cancel)
+            br.progress.emit(0.97, "Saving the voice-over...")
             tts.save(a, sr, path, speed)
             if cprof:
+                br.progress.emit(0.98, "Applying the cloned voice...")
                 voiceclone.apply_clone(path, cprof, sr)
+            br.progress.emit(1.0, "Done")
             return path, len(a) / sr / speed
         br.done.connect(self._voice_done)
         br.failed.connect(self._voice_failed)
@@ -6206,6 +6240,11 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         self.b_mode.addItem(tr("bgrm_off"), "off")
         if BR.available():
             self.b_mode.addItem(tr("bgrm_ai"), "ai")
+        else:  # the AI cut-out file is missing: show it greyed out with the reason, not hidden
+            self.b_mode.addItem(tr("bgrm_ai") + "  (file missing: reinstall MrCaptions)", "ai_missing")
+            it = self.b_mode.model().item(self.b_mode.count() - 1)
+            if it is not None:
+                it.setEnabled(False)
         self.b_mode.addItem(tr("bgrm_key"), "key")
         f.addRow(tr("bgrm_mode"), self.b_mode)
         self.b_key = QPushButton("#00FF00")
@@ -12054,6 +12093,88 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         self._dl_bridge = br
         run_bg(lambda: engine.download_model(name), br)
 
+    def _download_into_toast(self, t, done, failed, fn, folder, total, label):
+        """Run a model download in the background and show its progress on the notification card."""
+        if self.busy or self.voice_busy:
+            failed("Another task is running. Try again when it ends.")
+            return
+        timer = QTimer(self)
+
+        def poll():
+            got = engine.folder_size(folder)
+            t.update_toast(progress=min(0.99, got / max(1.0, total)),
+                           text="%s: %.0f / %.0f MB" % (label, got / 1e6, total / 1e6))
+        timer.timeout.connect(poll)
+        timer.start(700)
+        br = Bridge(self)
+
+        def fin(_):
+            timer.stop()
+            self.busy = False
+            done()
+
+        def fail(m):
+            timer.stop()
+            self.busy = False
+            failed(m)
+        br.done.connect(fin)
+        br.failed.connect(fail)
+        self.__dict__.setdefault("_toast_bridges", []).append(br)
+        self.busy = True
+        run_bg(fn, br)
+
+    def _need_speech_model(self, name="", then=None):
+        """Captions need a speech model and none is on this PC (or the chosen one was deleted): a card that says
+        so, with a Download button for the size that fits this PC; captions start when it is done."""
+        if not name:
+            name = "small" if (os.cpu_count() or 2) >= 4 else "base"
+        size = dict((m[0], m[1]) for m in engine.MODELS_INFO).get(name, "")
+
+        def start(t, done, failed):
+            def ok():
+                self.refresh_models()
+                self.model_in.setCurrentText(name)
+                done()
+
+            def bad(m):
+                engine.delete_model(name)
+                self.refresh_models()
+                failed(m)
+            self._download_into_toast(t, ok, bad, lambda: engine.download_model(name), engine.model_dir(name),
+                                      engine.MODEL_BYTES.get(name, 5e8), "Speech model " + name)
+        notify_missing(self, "Speech model missing",
+                       "Captions need a speech model. \"%s\" downloads once (%s), then captions work offline. "
+                       "Other sizes are in Models." % (name, size), start, size, then=then, key="need_speech")
+
+    def _need_voice_model(self, then=None):
+        def start(t, done, failed):
+            def ok():
+                self.refresh_voice()
+                done()
+
+            def bad(m):
+                self.refresh_voice()
+                failed(m)
+            self._download_into_toast(t, ok, bad, tts.download, tts.DIR, tts.BYTES, "Voice model")
+        notify_missing(self, "Voice model not installed",
+                       "Text to speech needs the Libra-TTS voice model (%.0f MB). It downloads once, then works "
+                       "offline." % (tts.BYTES / 1e6), start, "%.0f MB" % (tts.BYTES / 1e6), then=then,
+                       key="need_voice")
+
+    def _check_tools(self):
+        """FFmpeg does every import, preview and export: if antivirus or a cleanup removed it, say so at once."""
+        from .paths import tool
+        import shutil as _sh
+        miss = [n for n in ("ffmpeg", "ffprobe") if not (os.path.isfile(tool(n)) or _sh.which(tool(n)))]
+        if miss:
+            from PySide6.QtGui import QDesktopServices
+            notify(self, "FFmpeg is missing",
+                   "%s was not found, so videos cannot be opened or exported. An antivirus may have removed it. "
+                   "Reinstall MrCaptions to get it back (your projects stay)." % " and ".join(m + ".exe" for m in miss),
+                   "error", [("Get MrCaptions", lambda t: QDesktopServices.openUrl(
+                       QUrl("https://github.com/smartbwp/mrcaptions/releases/latest"))),
+                             ("Close", lambda t: t.close_toast())], key="need_ffmpeg")
+
     def download_gpu(self):
         if self.busy:
             return
@@ -12161,9 +12282,9 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
             QMessageBox.information(self, tr("app"), tr("no_media"))
             return
         model = self.model_in.currentText()
-        if not model:
-            QMessageBox.information(self, tr("app"), tr("no_model"))
-            self._tab("models")
+        if not model or model not in engine.installed_models():  # none yet, or its folder was deleted
+            self.refresh_models()
+            self._need_speech_model(model if model in engine.MODEL_BYTES else "", then=self.generate)
             return
         self.settings["cap_out"] = self.out_in.currentData()
         self.settings.update(spoken=self.lang_in.currentData(), model=model, device=self.dev_in.currentData(),
@@ -12346,6 +12467,8 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
             words = [w for w in words if w["t"].strip()]
         new = C.build_chunks(words, max_words=self.words_in.value())
         new = self._tpl_extras(new)
+        notify(self, "Captions ready", "%d captions made. Check them in the Captions list." % len(new), "ok",
+               key="gen")
         if is_regen or self.del_cur.isChecked() or not self.caps:
             self.caps = new
         else:
@@ -12379,6 +12502,9 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         else:
             self.prog.set_state(BlueOceanFishProgress.STATE_FAILED, None, "Failed", msg[:100])
             self.log.setText("✖ " + msg[:300])
+            notify(self, "Captions failed", msg[:240], "error",
+                   [("Try again", lambda t: (t.close_toast(), self.generate())), ("Close", lambda t: t.close_toast())],
+                   key="gen")
 
     # ------------------------------------------------------------------ files
     def import_srt(self):
@@ -12714,8 +12840,11 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
                 QMessageBox.warning(self, tr("app"), str(e))
                 return
             self._reset_edit()
-            missing = [c["src"] for c in (st.get("clips") or []) + (st.get("aclips") or [])
-                       if c.get("src") and not os.path.isfile(c["src"])]
+            missing = self._missing_srcs(st)
+            if missing:
+                QApplication.restoreOverrideCursor()
+                missing = self._relink_missing(pid, st, missing)
+                QApplication.setOverrideCursor(Qt.WaitCursor)
             self._loading = True
             try:
                 self.restore_state(st)
@@ -12731,8 +12860,71 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         finally:
             QApplication.restoreOverrideCursor()
         if missing:
-            QMessageBox.warning(self, tr("app"), tr("missing_files") + "\n\n" +
-                                "\n".join(os.path.basename(m) for m in missing[:8]))
+            notify(self, "%d file(s) not found" % len(missing),
+                   "Left out of the timeline: %s. The full project was kept as a copy in the project folder, "
+                   "so nothing is lost." % ", ".join(os.path.basename(m) for m in missing[:4]), "warn", timeout=12000)
+
+    @staticmethod
+    def _missing_srcs(st):
+        seen, out = set(), []
+        for c in (st.get("clips") or []) + (st.get("aclips") or []):
+            src = c.get("src")
+            if src and src not in seen and not Q.is_blank(c) and not os.path.isfile(src):
+                seen.add(src)
+                out.append(src)
+        return out
+
+    def _relink_missing(self, pid, st, missing):
+        """Files of the project were moved, renamed or are on a drive that is not plugged in: keep a copy of the
+        whole project first (the editor leaves missing clips out and the next autosave would drop them), then let
+        the user point to the folder where they are now. Returns what is still missing."""
+        try:
+            d = os.path.dirname(projects.thumb_path(pid))
+            keep = os.path.join(d, "project.before-missing-files.json")
+            if not os.path.isfile(keep):
+                with open(keep, "w", encoding="utf-8") as fh:
+                    json.dump(st, fh, ensure_ascii=False)
+        except Exception:
+            pass
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Warning)
+        box.setWindowTitle(tr("app"))
+        box.setText(tr("missing_files"))
+        box.setInformativeText("\n".join(os.path.basename(m) for m in missing[:8]) +
+                               ("\n..." if len(missing) > 8 else "") +
+                               "\n\nFind the folder where they are now (for example a USB drive)?")
+        find = box.addButton("Find folder...", QMessageBox.AcceptRole)
+        box.addButton("Open without them", QMessageBox.RejectRole)
+        box.exec()
+        if box.clickedButton() is not find:
+            return missing
+        folder = QFileDialog.getExistingDirectory(self, "Folder with the missing files",
+                                                  self.settings.get("last_dir", ""))
+        if not folder:
+            return missing
+        want = {os.path.basename(m).lower(): m for m in missing}
+        found, n = {}, 0
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            for root, dirs, files in os.walk(folder):
+                dirs[:] = [x for x in dirs if not x.startswith((".", "$"))]
+                for f in files:
+                    n += 1
+                    k = f.lower()
+                    if k in want and want[k] not in found:
+                        found[want[k]] = os.path.join(root, f)
+                if len(found) == len(want) or n > 200000:
+                    break
+        finally:
+            QApplication.restoreOverrideCursor()
+        for c in (st.get("clips") or []) + (st.get("aclips") or []):
+            if c.get("src") in found:
+                c["src"] = found[c["src"]]
+        if st.get("media") in found:
+            st["media"] = found[st["media"]]
+        if found:
+            notify(self, "Found %d of %d file(s)" % (len(found), len(missing)), folder, "ok")
+        return [m for m in missing if m not in found]
 
     def save_project(self):
         if not self.media_path:
@@ -12834,6 +13026,9 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
+        if getattr(self, "_ntoasts", None):
+            from .notify import _restack
+            _restack(self)
         t = getattr(self, "_upd_toast", None)
         if t is not None and t.isVisible():
             t._place()
@@ -14253,6 +14448,9 @@ class ExportDialog(QDialog):
                 if hasattr(self.win, "_update_bg_export_ui"):
                     self.win._update_bg_export_ui(100, f" ({fn})" if fn else "", done=True)
                     self.win._active_export_dlg = self
+                notify(self.win, "Export finished", fn, "ok",
+                       [("Show", lambda t: (t.close_toast(), self.win._restore_bg_export()))], timeout=12000,
+                       key="export", tray=False)
         mp4 = next((p for p in reversed(files) if isinstance(p, str) and p.lower().endswith(".mp4") and os.path.isfile(p)), None)
         if mp4:
             self._exp_mp.setSource(QUrl.fromLocalFile(mp4))
@@ -14275,6 +14473,9 @@ class ExportDialog(QDialog):
             self.win._bg_exports.remove(self)
             if not self.isVisible() and hasattr(self.win, "_update_bg_export_ui"):
                 self.win._update_bg_export_ui(0, f" ({m[:60]})" if m else "", failed=True)
+                if "Cancel" not in (m or ""):
+                    notify(self.win, "Export failed", (m or "")[-240:], "error",
+                           [("Show", lambda t: (t.close_toast(), self.win._restore_bg_export()))], key="export")
         self.eta_lbl.setText("")
         if "Cancel" in (m or ""):
             self.prog.stop_anim("cancelled")

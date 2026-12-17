@@ -8,6 +8,44 @@ from .paths import DATA, FONTS, ROOT, setup_dll_dirs
 setup_dll_dirs()
 
 
+_JOB = None
+
+
+def _tie_to_app(proc):
+    """Windows: put an FFmpeg child in a job that closes with the app, so a crash, End task or a forced close
+    never leaves FFmpeg (a proxy or an export) running for an hour and slowing the PC down."""
+    global _JOB
+    import ctypes
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    if _JOB is None:
+        _JOB = 0
+
+        class BASIC(ctypes.Structure):
+            _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+                        ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                        ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                        ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD),
+                        ("SchedulingClass", wintypes.DWORD)]
+
+        class IOC(ctypes.Structure):
+            _fields_ = [(n, ctypes.c_uint64) for n in ("r", "w", "o", "rb", "wb", "ob")]
+
+        class EXT(ctypes.Structure):
+            _fields_ = [("Basic", BASIC), ("Io", IOC), ("ProcessMemoryLimit", ctypes.c_size_t),
+                        ("JobMemoryLimit", ctypes.c_size_t), ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                        ("PeakJobMemoryUsed", ctypes.c_size_t)]
+        k32.CreateJobObjectW.restype = wintypes.HANDLE
+        h = k32.CreateJobObjectW(None, None)
+        if h:
+            info = EXT()
+            info.Basic.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            if k32.SetInformationJobObject(wintypes.HANDLE(h), 9, ctypes.byref(info), ctypes.sizeof(info)):
+                _JOB = h
+    if _JOB and getattr(proc, "_handle", None):
+        k32.AssignProcessToJobObject(wintypes.HANDLE(_JOB), wintypes.HANDLE(int(proc._handle)))
+
+
 def _hide_child_consoles():
     """Windows: every console program started from the app (ffmpeg, PowerShell, nvidia-smi, and the `cmd /c ver`
     that Python's platform module runs when WMI is slow) gets no console window, so no small black windows
@@ -24,6 +62,13 @@ def _hide_child_consoles():
         if not cf & (0x00000010 | 0x00000008):  # CREATE_NEW_CONSOLE / DETACHED_PROCESS
             kw["creationflags"] = cf | 0x08000000  # CREATE_NO_WINDOW
         orig(self, *a, **kw)
+        try:
+            args = a[0] if a else kw.get("args")
+            exe = os.path.basename(str(args[0] if isinstance(args, (list, tuple)) else args).split('"')[0]).lower()
+            if exe.startswith(("ffmpeg", "ffprobe")):
+                _tie_to_app(self)
+        except Exception:
+            pass
     subprocess.Popen.__init__ = init
     subprocess.Popen._mrc_nowin = True
 
