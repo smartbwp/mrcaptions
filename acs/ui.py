@@ -12564,6 +12564,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
                 "_pid": self.pid, "_name": self.pname, "_home": self.pages.currentIndex() == 0}
 
     def restore_state(self, st):
+        Q.fix_trans_fields(st)
         self._link_prev = None
         self._cap_gen_sources = set(st.get("cap_gen_sources") or [])
         tls = st.get("timelines") or []

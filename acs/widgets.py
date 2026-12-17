@@ -1113,7 +1113,7 @@ class VideoView(_VideoViewBase):
 
         # PRIORITY 5 (Lowest): Underlying Video / B-Roll clip transform handles & selection
         if self._handle_press(pos):
-            self.drag_state = "TRANSFORM_HANDLE_DRAGGING" if (self._lg and self._lg[0] != "move") else "CLIP_DRAGGING"
+            self.drag_state = "TRANSFORM_HANDLE_DRAGGING" if (self._lg and self._lg.get("mode") != "move") else "CLIP_DRAGGING"
             self.update()
             return
         n = self._layer_hit(pos)

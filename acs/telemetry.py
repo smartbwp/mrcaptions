@@ -336,6 +336,7 @@ def _exception_event(etype, emsg, frames, context, handled, tb_str, extra):
         }],
         "$exception_level": "error",
         "error_context": context,
+        "app_version": __version__,
         "traceback": tb_str,
     }
     if extra:
