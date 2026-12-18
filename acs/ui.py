@@ -4454,6 +4454,45 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         self.vfish_ref.setPlaceholderText("Optional: paste Fish Audio voice/model ID")
         self.vfish_ref.setText(self.settings.get("fish_ref_id", ""))
 
+        self.vfish_style = QComboBox()
+        for tag, lbl in fish_audio.STYLES:
+            self.vfish_style.addItem(lbl, tag)
+        fs_i = self.vfish_style.findData(self.settings.get("fish_style", ""))
+        if fs_i >= 0:
+            self.vfish_style.setCurrentIndex(fs_i)
+
+        self.vpitch = QDoubleSpinBox()
+        self.vpitch.setRange(-6.0, 6.0)
+        self.vpitch.setSingleStep(0.5)
+        self.vpitch.setDecimals(1)
+        self.vpitch.setSuffix(" st")
+        self.vpitch.setToolTip("Pitch shift in semitones (-6 deeper to +6 higher)")
+        self.vpitch.setValue(float(self.settings.get("fish_pitch", 0.0)))
+
+        self.vfish_temp = QDoubleSpinBox()
+        self.vfish_temp.setRange(0.2, 1.0)
+        self.vfish_temp.setSingleStep(0.05)
+        self.vfish_temp.setDecimals(2)
+        self.vfish_temp.setPrefix("Expr ")
+        self.vfish_temp.setToolTip("Voice expressiveness / temperature (0.2 steady - 1.0 expressive)")
+        self.vfish_temp.setValue(float(self.settings.get("fish_temp", 0.75)))
+
+        self.vfish_vol = QDoubleSpinBox()
+        self.vfish_vol.setRange(-10.0, 10.0)
+        self.vfish_vol.setSingleStep(1.0)
+        self.vfish_vol.setDecimals(0)
+        self.vfish_vol.setSuffix(" dB")
+        self.vfish_vol.setToolTip("Voice volume boost/cut in dB")
+        self.vfish_vol.setValue(float(self.settings.get("fish_vol", 0.0)))
+
+        self._vfish_tune_w = QWidget()
+        _ft_l = QHBoxLayout(self._vfish_tune_w)
+        _ft_l.setContentsMargins(0, 0, 0, 0)
+        _ft_l.setSpacing(6)
+        _ft_l.addWidget(self.vpitch, 1)
+        _ft_l.addWidget(self.vfish_temp, 1)
+        _ft_l.addWidget(self.vfish_vol, 1)
+
         self.vstyle = QComboBox()
         self.vstyle.addItem(tr("voice_nostyle"), "")
         for n in tts.STYLES:
@@ -4476,6 +4515,8 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         form.addRow(tr("language"), self.vlang)
         form.addRow(tr("voice_name"), h(self.vname, vclone_btn, self._vfish_load_btn, vclone_del))
         form.addRow("Voice ID", self.vfish_ref)
+        form.addRow("Style", self.vfish_style)
+        form.addRow("Pitch / Tone", self._vfish_tune_w)
         form.addRow(tr("voice_style"), self.vstyle)
         form.addRow(tr("voice_pace"), self.vpace)
         form.addRow(tr("voice_speed"), self.vspeed)
@@ -4522,6 +4563,8 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         is_fish = (self.vengine.currentData() == "fish")
         for wdg, vis in (
             (self.vfish_ref, is_fish),
+            (self.vfish_style, is_fish),
+            (self._vfish_tune_w, is_fish),
             (self.vlang, not is_fish),
             (self.vstyle, not is_fish),
             (self.vpace, not is_fish),
@@ -4717,6 +4760,10 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
             voice_pace=self.vpace.currentData(),
             voice_speed=self.vspeed.value(),
             fish_ref_id=self.vfish_ref.text().strip(),
+            fish_style=self.vfish_style.currentData() or "",
+            fish_pitch=self.vpitch.value(),
+            fish_temp=self.vfish_temp.value(),
+            fish_vol=self.vfish_vol.value(),
         )
         self.settings.pop("fish_api_key", None)
         self.settings.pop("fish_model", None)
@@ -4737,6 +4784,10 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         pace = None if pace == "normal" else pace
         speed = self.vspeed.value()
         fish_ref_custom = self.vfish_ref.text().strip()
+        fish_style = self.vfish_style.currentData() or ""
+        fish_pitch = float(self.vpitch.value())
+        fish_temp = float(self.vfish_temp.value())
+        fish_vol = float(self.vfish_vol.value())
         import time
         ext = ".mp3" if is_fish else ".wav"
         path = os.path.join(tts.OUT, "voice_%s%s" % (time.strftime("%Y%m%d_%H%M%S"), ext))
@@ -4757,7 +4808,9 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
                 return fish_audio.synthesize_to_file(
                     text, path, api_key=fish_audio.DEFAULT_API_KEY,
                     model=fish_audio.DEFAULT_MODEL, reference_id=ref_id, clone_profile=cprof,
-                    speed=speed, on_progress=br.progress.emit, cancel=self.voice_cancel,
+                    speed=speed, style=fish_style, pitch=fish_pitch,
+                    temperature=fish_temp, volume_db=fish_vol,
+                    on_progress=br.progress.emit, cancel=self.voice_cancel,
                 )
             from . import voiceclone
             cprof = voiceclone.get_clone(voice[6:]) if isinstance(voice, str) and voice.startswith("clone:") else None

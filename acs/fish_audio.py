@@ -32,6 +32,24 @@ MODELS = [
     ("s3-pro", "S3 Pro"),
     ("s1", "OpenAudio S1"),
 ]
+STYLES = [
+    ("", "Natural (Default)"),
+    ("(serious)", "Documentary / Serious"),
+    ("(dramatic)", "Dramatic / Storytelling"),
+    ("(excited)", "Excited / Viral Shorts"),
+    ("(calm)", "Calm / Narrator"),
+    ("(confident)", "Confident / News Anchor"),
+    ("(whispering)", "Whispering / Mystery"),
+    ("(happy)", "Happy / Energetic"),
+    ("(sad)", "Sad / Emotional"),
+    ("(angry)", "Angry / Intense"),
+    ("(empathetic)", "Empathetic / Warm"),
+    ("(surprised)", "Surprised / Shocked"),
+    ("(soft tone)", "Soft Tone / Gentle"),
+    ("(sarcastic)", "Sarcastic / Comedy"),
+    ("(shouting)", "Shouting / Hype"),
+    ("(nervous)", "Nervous / Suspense"),
+]
 CLONE_DIR = os.path.join(USERDATA, "fish_clones")
 OUT = os.path.join(ROOT, "voice")
 _POPULAR_CACHE = {"ts": 0.0, "items": []}
@@ -204,22 +222,41 @@ def _split_chunks(text, max_chars=450):
     return chunks
 
 
-def _request_chunk(chunk_text, api_key, model, reference_id=None, ref_bytes=None, ref_text=""):
+def _request_chunk(chunk_text, api_key, model, reference_id=None, ref_bytes=None, ref_text="",
+                   style="", temperature=0.75, top_p=0.75, speed=1.0, volume_db=0.0):
     headers = {
         "Authorization": "Bearer " + api_key,
         "model": model or "s3-pro-free",
         "User-Agent": "MrCaptions/1.4",
     }
+    txt = (chunk_text or "").strip()
+    st = (style or "").strip()
+    if st and not txt.startswith("("):
+        txt = f"{st} {txt}"
+    temp_v = round(max(0.1, min(1.0, float(temperature))), 2)
+    top_p_v = round(max(0.1, min(1.0, float(top_p))), 2)
+    spd_v = round(max(0.5, min(2.0, float(speed))), 2)
+    vol_v = round(max(-12.0, min(12.0, float(volume_db))), 1)
+    prosody = {"speed": spd_v, "volume": vol_v}
     if ref_bytes:
         payload = {
-            "text": chunk_text,
+            "text": txt,
             "format": "mp3",
+            "temperature": temp_v,
+            "top_p": top_p_v,
+            "prosody": prosody,
             "references": [{"audio": ref_bytes, "text": ref_text or ""}],
         }
         headers["Content-Type"] = "application/msgpack"
         body = _mp_pack(payload)
     else:
-        payload = {"text": chunk_text, "format": "mp3"}
+        payload = {
+            "text": txt,
+            "format": "mp3",
+            "temperature": temp_v,
+            "top_p": top_p_v,
+            "prosody": prosody,
+        }
         if reference_id:
             payload["reference_id"] = str(reference_id).strip()
         headers["Content-Type"] = "application/json"
@@ -244,8 +281,11 @@ def _request_chunk(chunk_text, api_key, model, reference_id=None, ref_bytes=None
 
 
 def synthesize_to_file(text, out_path, api_key=None, model="s3-pro-free", reference_id=None,
-                       clone_profile=None, speed=1.0, on_progress=None, cancel=None):
+                       clone_profile=None, speed=1.0, style="", pitch=0.0,
+                       temperature=0.75, top_p=0.75, volume_db=0.0,
+                       on_progress=None, cancel=None):
     """Synthesize speech via Fish Audio API (default, community voice ID, or zero-shot voice clone).
+    Supports Fish Audio emotion/speaking styles, prosody speed/volume, temperature, and semitone pitch shift.
     Returns (out_path, duration_seconds)."""
     key = (api_key or DEFAULT_API_KEY).strip()
     if not key:
@@ -273,8 +313,12 @@ def synthesize_to_file(text, out_path, api_key=None, model="s3-pro-free", refere
                 raise RuntimeError("cancelled")
             if on_progress:
                 on_progress(i / float(total), f"Fish Audio {i + 1}/{total}: {ch[:60]}")
-            mp3_data = _request_chunk(ch, key, model, reference_id=reference_id,
-                                      ref_bytes=ref_bytes, ref_text=ref_text)
+            mp3_data = _request_chunk(
+                ch, key, model, reference_id=reference_id,
+                ref_bytes=ref_bytes, ref_text=ref_text,
+                style=style, temperature=temperature, top_p=top_p,
+                speed=speed, volume_db=volume_db,
+            )
             part_p = os.path.join(work, f"part_{i:04d}.mp3")
             with open(part_p, "wb") as fh:
                 fh.write(mp3_data)
@@ -286,9 +330,10 @@ def synthesize_to_file(text, out_path, api_key=None, model="s3-pro-free", refere
             raise RuntimeError("cancelled")
 
         os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
-        need_speed = abs(float(speed) - 1.0) >= 0.01
+        pitch_st = max(-6.0, min(6.0, float(pitch or 0.0)))
+        need_pitch = abs(pitch_st) >= 0.05
         need_wav = out_path.lower().endswith(".wav")
-        if len(parts) == 1 and not need_speed and not need_wav:
+        if len(parts) == 1 and not need_pitch and not need_wav:
             shutil.copyfile(parts[0], out_path)
         else:
             lst = os.path.join(work, "list.txt")
@@ -296,9 +341,13 @@ def synthesize_to_file(text, out_path, api_key=None, model="s3-pro-free", refere
                 for p in parts:
                     fh.write("file '%s'\n" % p.replace("\\", "/").replace("'", "'\\''"))
             cmd = [tool("ffmpeg"), "-nostdin", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", lst]
-            if need_speed:
-                sp = max(0.5, min(2.0, float(speed)))
-                cmd += ["-filter:a", "atempo=%.3f" % sp]
+            if need_pitch:
+                # Preserve duration while shifting pitch cleanly by semitones (-6..+6 st)
+                factor = 2.0 ** (pitch_st / 12.0)
+                sr_base = 44100
+                new_sr = int(round(sr_base * factor))
+                inv = max(0.5, min(2.0, 1.0 / factor))
+                cmd += ["-filter:a", f"aresample={sr_base},asetrate={new_sr},aresample={sr_base},atempo={inv:.5f}"]
             if need_wav:
                 cmd += ["-ac", "1", "-ar", "24000", "-c:a", "pcm_s16le", out_path]
             else:
