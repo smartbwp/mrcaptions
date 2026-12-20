@@ -512,6 +512,44 @@ def _loop_expr(kind, period, var="T"):
     }.get(kind, ("0", "0", "1", "0"))
 
 
+def static_place(c, d, W, H, fps, w0, h0):
+    """Fast export path for a video-track clip that is placed but doesn't move (no keyframes, no loop, no slide /
+    zoom in-out; turned by a fixed angle is fine): instead of warping a full W x H transparent canvas with `perspective` and overlaying
+    the whole canvas (the slowest part of a picture-in-picture export), scale the clip to its final size and overlay
+    it at its spot. Same picture (to the half pixel), a fraction of the work.
+    Returns (filters after the clip is w0 x h0 and yuva, x, y, final w, final h), or None when it moves."""
+    a = c.get("anim") or {}
+    if (any((c.get("kf") or {}).get(p) for p in KF_PROPS) or a.get("loop", "none") != "none"
+            or any(a.get(k, "none") not in ("none", "fade") for k in ("in", "out"))):
+        return None
+    t = tf(c)
+    s = float(t["s"])
+    r = float(t["r"])
+    if s <= 1e-3:
+        return None
+    ws, hs = max(2, int(round(w0 * s / 2)) * 2), max(2, int(round(h0 * s / 2)) * 2)
+    out = ["scale=%d:%d:flags=bicubic" % (ws, hs)] if (ws, hs) != (w0, h0) else []
+    if t.get("fh"):
+        out.append("hflip")
+    if t.get("fv"):
+        out.append("vflip")
+    lf = layer_filters(c, d, W, H, fps, w0, h0)
+    k = next((i for i, f in enumerate(lf) if f.startswith("crop=")), None)
+    if k is None:
+        return None
+    out += lf[k + 1:]
+    cx, cy = W / 2.0 + float(t["x"]) * W, H / 2.0 + float(t["y"]) * H
+    if abs(r) > 1e-3:
+        # turned: rotate the small picture (clockwise for a positive angle, as the player and perspective do)
+        a = r * math.pi / 180.0
+        ow = abs(ws * math.cos(a)) + abs(hs * math.sin(a))
+        oh = abs(ws * math.sin(a)) + abs(hs * math.cos(a))
+        ow, oh = int(math.ceil(ow / 2)) * 2, int(math.ceil(oh / 2)) * 2
+        out.append("rotate=a=%s:ow=%d:oh=%d:c=none" % (_num(a), ow, oh))
+        return out, int(round(cx - ow / 2.0)), int(round(cy - oh / 2.0)), ws, hs
+    return out, int(round(cx - ws / 2.0)), int(round(cy - hs / 2.0)), ws, hs
+
+
 def layer_filters(c, d, W, H, fps, w0, h0):
     """ffmpeg filters (after the clip is scaled to w0 x h0 and is yuva) that place it on a W x H transparent
     canvas with its position, scale, rotation and flips over time, then its opacity and fades.
@@ -635,9 +673,50 @@ def adj_filter(c):
     return ",".join(f)
 
 
+_VIG_MASKS = {}
+
+
+def _adj_matrix(v):
+    """adjust_image's colour maths folded into one 3x3 matrix + offset (B, G, R in -> B, G, R out): BT.601
+    limited-range RGB->YUV (as ffmpeg's yuv420p), eq (contrast / brightness on Y, saturation on U/V), back to RGB,
+    then the temperature channel gains. Same result as the step-by-step version, in 3 passes instead of ~30."""
+    import numpy as np
+    A = np.array([[0.257, 0.504, 0.098], [-0.148, -0.291, 0.439], [0.439, -0.368, -0.071]])
+    c = np.array([16.0, 128.0, 128.0])
+    if abs(v["br"]) > 1e-3 or abs(v["ct"] - 1) > 1e-3 or abs(v["sat"] - 1) > 1e-3:
+        S = np.diag([v["ct"], v["sat"], v["sat"]])
+        A = S @ A
+        c = S @ (c - 128.0) + 128.0
+        c[0] += v["br"] * 0.3 * 255
+    c = c - np.array([16.0, 128.0, 128.0])
+    B = np.array([[1.164, 0.0, 1.596], [1.164, -0.392, -0.813], [1.164, 2.017, 0.0]])
+    A, c = B @ A, B @ c
+    if abs(v["temp"]) > 1e-3:
+        k = v["temp"] * 0.12
+        D = np.diag([1 + k, 1 + k * 0.25, 1 - k])
+        A, c = D @ A, D @ c
+    return A[::-1, ::-1].astype(np.float32), c[::-1].astype(np.float32)
+
+
+def _vig_mask(w, h, ang):
+    """ffmpeg vignette: cos(angle * distance)^4, cached per size (it was rebuilt for every frame)."""
+    import numpy as np
+    key = (w, h, round(ang, 4))
+    m = _VIG_MASKS.get(key)
+    if m is None:
+        yy = (np.arange(h, dtype=np.float32) - h / 2)[:, None]
+        xx = (np.arange(w, dtype=np.float32) - w / 2)[None, :]
+        dist = np.sqrt(xx * xx + yy * yy) / math.hypot(w / 2, h / 2)
+        m = (np.cos(np.clip(dist * ang, 0, math.pi / 2)) ** 4).astype(np.float32)
+        if len(_VIG_MASKS) > 12:
+            _VIG_MASKS.clear()
+        _VIG_MASKS[key] = m
+    return m
+
+
 def adjust_image(img, c):
     """The player's copy of adj_filter on a QImage (numpy; same maths as ffmpeg's eq / colorchannelmixer /
-    vignette, close enough to judge the look)."""
+    vignette, close enough to judge the look). Thread-safe: the player runs it on its worker threads."""
     if not adj_active(c) or img is None or img.isNull():
         return img
     import numpy as np
@@ -646,32 +725,22 @@ def adjust_image(img, c):
     im = img.convertToFormat(QImage.Format_RGB32)
     w, h = im.width(), im.height()
     buf = np.frombuffer(im.constBits(), np.uint8, count=im.sizeInBytes()).reshape(h, im.bytesPerLine() // 4, 4)[:, :w]
-    b, g, r = (buf[..., i].astype(np.float32) for i in range(3))
-    # BT.601 limited range, as ffmpeg's yuv420p
-    y = 16 + 0.257 * r + 0.504 * g + 0.098 * b
-    u = 128 - 0.148 * r - 0.291 * g + 0.439 * b
-    vv = 128 + 0.439 * r - 0.368 * g - 0.071 * b
-    if abs(v["br"]) > 1e-3 or abs(v["ct"] - 1) > 1e-3 or abs(v["sat"] - 1) > 1e-3:
-        y = (y - 128) * v["ct"] + 128 + v["br"] * 0.3 * 255
-        u = (u - 128) * v["sat"] + 128
-        vv = (vv - 128) * v["sat"] + 128
-    y -= 16
-    r = 1.164 * y + 1.596 * (vv - 128)
-    g = 1.164 * y - 0.392 * (u - 128) - 0.813 * (vv - 128)
-    b = 1.164 * y + 2.017 * (u - 128)
-    if abs(v["temp"]) > 1e-3:
-        k = v["temp"] * 0.12
-        r, g, b = r * (1 + k), g * (1 + k * 0.25), b * (1 - k)
-    if v["vig"] > 1e-3:
-        ang = 0.15 + 0.6 * v["vig"]
-        yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
-        dist = np.hypot(xx - w / 2, yy - h / 2) / math.hypot(w / 2, h / 2)
-        f = np.cos(np.clip(dist * ang, 0, math.pi / 2)) ** 4  # ffmpeg vignette: cos(angle * distance)^4
-        r, g, b = r * f, g * f, b * f
+    A, off = _adj_matrix(v)
+    ch = [buf[..., i].astype(np.float32) for i in range(3)]
+    vig = _vig_mask(w, h, 0.15 + 0.6 * v["vig"]) if v["vig"] > 1e-3 else None
     out = np.empty((h, w, 4), np.uint8)
-    out[..., 0] = np.clip(b, 0, 255)
-    out[..., 1] = np.clip(g, 0, 255)
-    out[..., 2] = np.clip(r, 0, 255)
+    tmp = np.empty((h, w), np.float32)
+    for i in range(3):
+        o = ch[0] * A[i, 0]
+        np.multiply(ch[1], A[i, 1], out=tmp)
+        o += tmp
+        np.multiply(ch[2], A[i, 2], out=tmp)
+        o += tmp
+        o += off[i]
+        if vig is not None:
+            o *= vig
+        np.clip(o, 0, 255, out=o)
+        out[..., i] = o
     out[..., 3] = 255
     lut_p = (c.get("adj") or {}).get("lut")
     if lut_p and os.path.isfile(lut_p):

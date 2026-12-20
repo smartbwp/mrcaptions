@@ -24,6 +24,7 @@ from . import hardware_cache as HC
 from . import hardware_detector as HD
 from . import media as M
 from . import sequence as Q
+from . import caption_stream as CS
 from .paths import FONTS, TEMP, tool
 from .render import anim_windows, draw_caption, sub_times
 
@@ -158,8 +159,13 @@ def _write_pam(path, hdr, qimg):
 
 
 def _draw_cropped_pam_captions(plan, st, W, H, work, prog, cancel, threads):
-    """Draw Qt captions into reused RGBA buffers and save uncompressed cropped-band PAM (~10-15x faster than PNG 85)."""
+    """Draw Qt captions into reused RGBA buffers and save uncompressed cropped-band PAM (~10-15x faster than PNG 85).
+    Unless MRC_CAPTION_FILES=1, nothing is drawn here: the captions are drawn during the encode and piped into
+    FFmpeg (acs/caption_stream.py), and the returned "list" is a CaptionPipe that _run_attempt turns into that."""
     band_y, band_h = _caption_band(st, W, H)
+    from . import caption_stream as CS
+    if CS.enabled():
+        return CS.CaptionPipe(plan, st, band_y, band_h, threads), band_y
     hdr = ("P7\nWIDTH %d\nHEIGHT %d\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n" % (W, band_h)).encode("ascii")
 
     blank = os.path.join(work, "blank.pam")
@@ -659,7 +665,12 @@ def _adaptive_export_edit_impl(clips, aclips, caps, st, out, W, H, fps=30.0, bg=
             venc = [str(_lim) if (i > 0 and venc[i - 1] == "-threads") else a for i, a in enumerate(venc)]
         cmd = [tool("ffmpeg"), "-nostdin", "-y", "-v", "error", "-progress", "pipe:1",
                "-threads", str(plan["ff_threads"]), "-filter_complex_threads", str(plan["ff_threads"])] + list(base_args)
-        if cap_mode == "pam_crop" and cap_lst:
+        stream = None
+        if cap_mode == "pam_crop" and isinstance(cap_lst, CS.CaptionPipe):
+            # drawn while FFmpeg encodes and piped straight in: no temp frames on the disk
+            stream = cap_lst.stream(W, H, fps, total, cancel)
+            cmd += stream.input_args()
+        elif cap_mode == "pam_crop" and cap_lst:
             cmd += ["-f", "concat", "-safe", "0", "-i", cap_lst]
         if flst:
             cmd += ["-f", "concat", "-safe", "0", "-i", flst]
@@ -669,7 +680,10 @@ def _adaptive_export_edit_impl(clips, aclips, caps, st, out, W, H, fps=30.0, bg=
         cmd = M.safe_ffmpeg_cmd(cmd, work, "graph.txt")
         err_log = os.path.join(work, "ffmpeg_err.log")
         err_fh = open(err_log, "wb")
-        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=err_fh, creationflags=flags)
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=err_fh, creationflags=flags,
+                             stdin=subprocess.PIPE if stream is not None else subprocess.DEVNULL)
+        if stream is not None:
+            stream.start(p.stdin)
         done_ev = threading.Event()
 
         def _watch_cancel():
@@ -695,6 +709,10 @@ def _adaptive_export_edit_impl(clips, aclips, caps, st, out, W, H, fps=30.0, bg=
                 raise RuntimeError("Cancelled")
         finally:
             done_ev.set()
+            if stream is not None:
+                if p.poll() is None and cancel is not None and cancel.is_set():
+                    p.kill()
+                stream.join(5)
             try:
                 p.stdout.close()
             except Exception:
