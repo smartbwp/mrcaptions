@@ -30,6 +30,7 @@ from . import sequence as Q
 from .ui_motion import MotionMixin
 from .ui_fx import FxMixin
 from .ui_workspaces import WorkspacesMixin
+from .ui_voice import VoiceFxMixin
 from . import engine, media, templates
 from .assgen import build_ass
 from .i18n import LANGS, lang, tr
@@ -843,7 +844,7 @@ class _AutoHideLabel(QLabel):
         super().setText(text)
         self.setVisible(bool(text))
 
-class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
+class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindow):
     lang_changed = Signal(str)
     _vt_poster_ready = Signal()
 
@@ -2226,7 +2227,11 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
                 self.detach_audio(i, undo=False)
         targets = [a for a in self.aclips if not a.get("music") and not a.get("clean")] if all_clips else \
             ([self.aclips[-1]] if todo[0][0] == "v" else [self.aclips[todo[0][1]]])
-        jobs = [(a["id"], a["src"], a["in"], a["out"]) for a in targets]
+        from . import voicefx as VF
+        jobs = []
+        for a in targets:  # under a changed voice: clean the original sound, the voice is made again after
+            src_, st_, ln_ = VF.source_of(a)
+            jobs.append((a["id"], src_, st_, st_ + ln_))
         self.audio_log.setText(tr("working"))
         self.status.setText(tr("working"))
         br = Bridge()
@@ -2246,13 +2251,20 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         run_bg(job, br)
 
     def _cleaned(self, res):
+        from . import voicefx as VF
+        redo = []
         for aid, f in res:
             for a in self.aclips:
                 if a["id"] == aid:
+                    vp = a.pop("voice", None)
                     a["src"], a["out"], a["in"] = f, a["out"] - a["in"], 0.0
                     a["clean"] = True
                     a["info"] = media.probe(f)
+                    if vp:
+                        redo.append((aid, VF.norm(vp)))
         self._seq_changed(keep_player=True)
+        if redo:
+            self._vf_run(redo)
         self.audio_log.setText("✔ " + tr("cleaned") % len(res))
         self.status.setText("✔ " + tr("cleaned") % len(res))
 
@@ -6279,6 +6291,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         for b in self._motion_boxes():
             v.addWidget(b)
         v.addWidget(self.c_clean)
+        v.addWidget(self._voice_box())
         v.addWidget(self.c_music)
         v.addWidget(self._bgrm_box())
         v.addStretch(1)
@@ -6536,6 +6549,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         self.c_music.setEnabled(kind == "a" and c is not None)
         self.c_music.setChecked(bool(c and c.get("music")))
         self._mo_sync()
+        self._vf_sync()
         if c is None:
             self.clip_lbl.setText(tr("clip_none"))
             self._bgrm_sync(None, False)

@@ -907,13 +907,18 @@ def build_graph(clips, aclips, W, H, fps, bg="#000000", first_input=0, fast=Fals
     voice, music = ["[amain]"], []
     vin = {}
     for j, a in enumerate(aclips):
+        vfx = ""
         if a.get("vt") and a["info"].get("image"):
             args += ["-loop", "1", "-framerate", "%.3f" % fps, "-t", "%.3f" % dur(a), "-i", a["src"]]
         else:
             src_d = max(0.01, float(a["out"]) - float(a["in"]))
             if hw_decode and a.get("vt") and a["info"].get("has_video"):
                 args += ["-hwaccel", hw_decode]
-            args += ["-ss", "%.3f" % a["in"], "-t", "%.3f" % src_d, "-i", a["src"]]
+            a_src, a_in = a["src"], float(a["in"])
+            if a.get("voice") and not a.get("vt"):  # voice changer: rendered file, or the filters inline if it is gone
+                from . import voicefx as _VF
+                a_src, a_in, vfx = _VF.export_source(a)
+            args += ["-ss", "%.3f" % a_in, "-t", "%.3f" % src_d, "-i", a_src]
         if a.get("vt") and a["info"].get("has_video"):
             vin[id(a)] = n
         if a["info"].get("has_audio"):
@@ -922,9 +927,10 @@ def build_graph(clips, aclips, W, H, fps, bg="#000000", first_input=0, fast=Fals
             ve = _M.vol_expr(a, dur(a))
             vol = ("volume='%s':eval=frame" % ve) if ve else ("volume=%.3f" % a["vol"])
             at = _atempo(speed(a))
-            fc.append("[%d:a]aformat=sample_rates=48000:channel_layouts=stereo,%s%s,"
+            vfx_a = vfx
+            fc.append("[%d:a]aformat=sample_rates=48000:channel_layouts=stereo,%s%s%s,"
                       "atrim=duration=%.3f,asetpts=PTS-STARTPTS,adelay=%d:all=1[x%d]"
-                      % (n, (at + ",") if at else "", vol, dur(a), ms, j))
+                      % (n, (vfx_a + ",") if vfx_a else "", (at + ",") if at else "", vol, dur(a), ms, j))
             (music if a.get("music") else voice).append("[x%d]" % j)
         n += 1
     # video tracks: group by track `vt` and support transitions (xfade + dip) across touching/standalone V2+ clips
