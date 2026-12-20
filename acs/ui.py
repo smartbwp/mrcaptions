@@ -2777,7 +2777,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         ab_itxt.setWordWrap(True)
         ab_il.addWidget(ab_itxt)
         self.ab_doc_mode = QCheckBox("🎬 Doc Mode")
-        self.ab_doc_mode.setToolTip("Documentary Mode: prioritize real historical/war/news photos & archives (Wikipedia, Openverse, Wikimedia, Internet Archive) with auto Ken Burns zoom")
+        self.ab_doc_mode.setToolTip("Documentary Mode: real photos that match what each caption says (web images, Wikipedia, Openverse, Wikimedia, NASA, Pexels and Pixabay photos, Internet Archive) with auto Ken Burns zoom")
         self.ab_doc_mode.setChecked(bool(self.settings.get("auto_broll_doc_mode", False)))
         self.ab_doc_mode.toggled.connect(lambda on: (self.settings.__setitem__("auto_broll_doc_mode", bool(on)), save_settings(self.settings)))
         ab_row.addWidget(self.auto_broll_btn, 0)

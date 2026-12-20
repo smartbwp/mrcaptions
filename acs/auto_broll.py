@@ -13,61 +13,43 @@ from urllib.parse import quote
 import requests
 from PySide6.QtCore import QThread, Signal
 
-from . import broll_library as BL, stock
+from . import broll_library as BL, broll_query as BQ, stock
 
 _LOG = logging.getLogger("mrcaptions.auto_broll")
 _HTTP_TIMEOUT = 10
 _WIKI_UA = {"User-Agent": "AutoBRollEditor/1.0 (https://saeedai.com/mr-captions)"}
 _DL_UA = {"User-Agent": "AutoBRollEditor/1.0 (compatible; MrCaptions/1.3)"}
+_WIKI_BY_SCRIPT = {"ur": "ur", "hi": "hi", "ar": "ar"}
 
-STOPWORDS = {
-    "the", "and", "for", "that", "this", "with", "from", "have", "are", "was", "were", "will", "would",
-    "could", "should", "about", "there", "their", "they", "them", "then", "than", "when", "what", "which",
-    "where", "while", "into", "onto", "your", "you", "our", "out", "just", "like", "very", "much", "more",
-    "also", "been", "being", "had", "has", "did", "does", "not", "can", "all", "any", "some", "such", "only",
-    "over", "under", "after", "before", "because", "here", "make", "made", "know", "really", "actually",
-    "today", "every", "these", "those", "going", "need", "want", "good", "great", "many", "most", "much",
-    # Roman Urdu / Hindi common glue words
-    "hai", "hain", "tha", "the", "thi", "aur", "par", "mein", "main", "ko", "ka", "ke", "ki", "se", "say",
-    "ne", "nay", "bhi", "to", "toh", "ye", "yeh", "wo", "woh", "jo", "jab", "tab", "ab", "abhi", "kar",
-    "kya", "kyun", "kaisa", "kaise", "lekin", "magar", "phir", "iss", "uss", "ek", "koi", "kuch", "sab",
-    "bahut", "bohat", "bohot", "hoon", "ho", "raha", "rahi", "rahe", "gaya", "gayi", "gaye", "liye", "liay",
-}
+STOPWORDS = BQ.EN_STOP | BQ.ROMAN_STOP  # kept for older callers; keywords now come from broll_query
 
 
 def extract_keywords(text, max_k=4):
-    """Extract highest-signal visual keywords from a transcript segment while preserving meaning."""
-    words = re.findall(r"[A-Za-z]{3,}", text or "")
-    out = []
-    seen = set()
-    for w in words:
-        lw = w.lower()
-        if lw in STOPWORDS or lw in seen:
-            continue
-        seen.add(lw)
-        out.append(lw)
-    return out[:max_k]
+    """Picture keywords of a transcript segment in its own language (English, Roman Urdu / Hindi, Urdu or
+    Hindi script). Common Urdu / Hindi nouns come back in English so every search site understands them."""
+    return BQ.keywords(text, max_k=max_k)
 
 
 def build_search_queries(text):
-    """Build ordered descriptive queries (specific scene phrase -> shorter alternatives) for video/image search."""
-    kws_in_order = extract_keywords(text, max_k=5)
-    if not kws_in_order:
+    """Ordered queries for one segment: its 3 strongest keywords together, then 2, then each of the top 2 alone.
+    Returns ([], []) when the segment has nothing to picture (only glue words), so nothing unrelated is searched."""
+    kws = extract_keywords(text, max_k=5)
+    if not kws:
         return [], []
-    by_len = sorted(kws_in_order, key=lambda x: (-len(x), kws_in_order.index(x)))
     queries = []
-    if len(kws_in_order) >= 3:
-        queries.append(" ".join(kws_in_order[:4]))
-    if len(by_len) >= 2:
-        queries.append(" ".join(by_len[:2]))
-    queries.append(by_len[0])
-    # Deduplicate queries while preserving priority order
+    if len(kws) >= 3:
+        queries.append(" ".join(kws[:3]))
+    if len(kws) >= 2:
+        queries.append(" ".join(kws[:2]))
+    queries.append(kws[0])
+    if len(kws) >= 2:
+        queries.append(kws[1])
     uniq = []
     for q in queries:
         qn = q.strip().lower()
         if qn and qn not in uniq:
             uniq.append(qn)
-    return uniq, by_len
+    return uniq, kws
 
 
 def _cap_text(c):
@@ -335,12 +317,14 @@ def _search_wikimedia_commons(keyword, timeout=_HTTP_TIMEOUT, cancel=None):
 
 
 def _search_wikipedia_images(keyword, timeout=_HTTP_TIMEOUT, cancel=None):
-    """Layer 4A (No API key): Wikipedia PageImages API — exact real historical, war, person & place photos (1280px)."""
+    """Layer 4A (No API key): Wikipedia PageImages API — exact real historical, war, person & place photos (1280px).
+    Searches the Wikipedia of the keyword's script (Urdu / Hindi / Arabic), English otherwise."""
     if (cancel is not None and cancel.is_set()) or _is_nsfw_text(keyword):
         return []
+    wiki = _WIKI_BY_SCRIPT.get(BQ.script_lang(keyword), "en")
     try:
         resp = requests.get(
-            "https://en.wikipedia.org/w/api.php",
+            f"https://{wiki}.wikipedia.org/w/api.php",
             params={
                 "action": "query",
                 "generator": "search",
@@ -380,7 +364,7 @@ def _search_wikipedia_images(keyword, timeout=_HTTP_TIMEOUT, cancel=None):
             "url": img_url,
             "id": f"wp_{pid}",
             "title": title,
-            "page": f"https://en.wikipedia.org/?curid={pid}",
+            "page": f"https://{wiki}.wikipedia.org/?curid={pid}",
         })
     return out
 
@@ -521,7 +505,10 @@ def _search_web_images_ddgs(keyword, timeout=_HTTP_TIMEOUT, cancel=None, orienta
     try:
         from ddgs import DDGS
         out = []
-        ddgs_kw = {"max_results": 10, "safesearch": "moderate"}
+        # English keywords: US-English results; other scripts: no region. Never the PC's own country, which
+        # filled documentaries with unrelated local pictures.
+        ddgs_kw = {"max_results": 10, "safesearch": "moderate",
+                   "region": "us-en" if BQ.script_lang(keyword) == "latin" else "wt-wt"}
         if orientation == "landscape":
             ddgs_kw["layout"] = "Wide"
         elif orientation == "portrait":
@@ -560,12 +547,33 @@ def _search_web_images_ddgs(keyword, timeout=_HTTP_TIMEOUT, cancel=None, orienta
         return []
 
 
+def _bing_results(html):
+    """(image url, title, page url) for each result of a Bing Images page (its `m` JSON), or bare URLs as fallback."""
+    import html as _html
+    import json as _json
+    out = []
+    for raw in re.findall(r'\bm="(\{[^"]*?\})"', html or ""):
+        try:
+            d = _json.loads(_html.unescape(raw))
+        except Exception:
+            continue
+        u = str(d.get("murl") or "").strip()
+        if u.startswith(("http://", "https://")):
+            out.append((u, str(d.get("t") or d.get("desc") or ""), str(d.get("purl") or "")))
+    if not out:
+        out = [(u, "", "") for u in re.findall(r'murl&quot;:&quot;(https?://[^&]+?)&quot;', html or "")]
+    return out
+
+
 def _search_bing_images(keyword, timeout=_HTTP_TIMEOUT, cancel=None, orientation=""):
     """Layer 5B (No API key): Fast Bing Web HD Image Search — finds any real-world person, brand, news, war, or topic."""
     if (cancel is not None and cancel.is_set()) or _is_nsfw_text(keyword):
         return []
     try:
         params = {"q": keyword, "first": 1}
+        if BQ.script_lang(keyword) == "latin":
+            # A fixed market: without it Bing localises results to the PC's country (Pakistan -> Pakistani pictures)
+            params.update({"mkt": "en-US", "setlang": "en", "cc": "US"})
         if orientation == "landscape":
             params["qft"] = "+filterui:aspect-wide"
         elif orientation == "portrait":
@@ -581,37 +589,148 @@ def _search_bing_images(keyword, timeout=_HTTP_TIMEOUT, cancel=None, orientation
         )
         if resp.status_code != 200:
             return []
-        urls = re.findall(r'murl&quot;:&quot;(https?://[^&]+?)&quot;', resp.text)
         out = []
-        for idx, img_url in enumerate(urls[:10]):
+        for idx, (img_url, title, page) in enumerate(_bing_results(resp.text)[:12]):
             if cancel is not None and cancel.is_set():
                 break
             low = img_url.lower().split("?")[0]
             if any(low.endswith(bad) for bad in (".svg", ".pdf", ".tif", ".tiff", ".gif", ".webp")):
                 continue
-            if _is_nsfw_text(keyword, img_url):
+            if _is_nsfw_text(keyword, img_url, title, page):
                 continue
             out.append({
                 "source": "bing_images",
                 "type": "image",
                 "url": img_url,
-                "id": f"bing_{idx}_{abs(hash(img_url)) % 999999}",
-                "title": keyword,
-                "page": "",
+                "id": f"bing_{hashlib.sha1(img_url.encode('utf-8', 'ignore')).hexdigest()[:12]}",
+                "title": title,
+                "page": page,
             })
         return out
     except Exception:
         return []
 
 
+_PIXABAY_CACHE = {}  # Pixabay asks API users to cache searches for 24 hours
+_PIXABAY_TTL = 24 * 3600
+
+
+def _search_pexels_photos(keyword, key="", timeout=_HTTP_TIMEOUT, cancel=None, orientation=""):
+    """Pexels photos (free with the same Pexels key as videos). Credit: photographer + Pexels page."""
+    if not key or (cancel is not None and cancel.is_set()) or _is_nsfw_text(keyword):
+        return []
+    try:
+        params = {"query": keyword, "per_page": 15}
+        if orientation in ("landscape", "portrait"):
+            params["orientation"] = orientation
+        resp = requests.get("https://api.pexels.com/v1/search", params=params,
+                            headers={"Authorization": key, **_DL_UA}, timeout=timeout)
+        if resp.status_code != 200:
+            return []
+        photos = (resp.json() or {}).get("photos") or []
+    except Exception:
+        return []
+    out = []
+    for ph in photos:
+        src = ph.get("src") or {}
+        url = str(src.get("large2x") or src.get("large") or src.get("original") or "")
+        if not url.startswith(("http://", "https://")):
+            continue
+        alt = str(ph.get("alt") or "")
+        if _is_nsfw_text(alt, ph.get("url")):
+            continue
+        out.append({
+            "source": "pexels", "type": "image", "url": url, "id": f"pxp_{ph.get('id')}",
+            "title": alt or keyword, "page": str(ph.get("url") or ""), "by": str(ph.get("photographer") or ""),
+            "w": int(ph.get("width") or 0), "h": int(ph.get("height") or 0),
+        })
+    return out
+
+
+def _search_pixabay_photos(keyword, key="", timeout=_HTTP_TIMEOUT, cancel=None, orientation=""):
+    """Pixabay photos (free with the same Pixabay key as videos). Results cached 24 h as Pixabay's API rules ask."""
+    if not key or (cancel is not None and cancel.is_set()) or _is_nsfw_text(keyword):
+        return []
+    import time as _t
+    ck = (keyword.lower(), orientation)
+    hit = _PIXABAY_CACHE.get(ck)
+    if hit and _t.time() - hit[0] < _PIXABAY_TTL:
+        return [dict(c) for c in hit[1]]
+    try:
+        params = {"key": key, "q": keyword[:100], "image_type": "photo", "safesearch": "true", "per_page": 20}
+        if orientation == "landscape":
+            params["orientation"] = "horizontal"
+        elif orientation == "portrait":
+            params["orientation"] = "vertical"
+        resp = requests.get("https://pixabay.com/api/", params=params, headers=_DL_UA, timeout=timeout)
+        if resp.status_code != 200:
+            return []
+        hits = (resp.json() or {}).get("hits") or []
+    except Exception:
+        return []
+    out = []
+    for h in hits:
+        url = str(h.get("largeImageURL") or h.get("webformatURL") or "")
+        if not url.startswith(("http://", "https://")) or _is_nsfw_text(h.get("tags"), h.get("pageURL")):
+            continue
+        out.append({
+            "source": "pixabay", "type": "image", "url": url, "id": f"pbp_{h.get('id')}",
+            "title": str(h.get("tags") or keyword), "page": str(h.get("pageURL") or ""), "by": str(h.get("user") or ""),
+            "w": int(h.get("imageWidth") or 0), "h": int(h.get("imageHeight") or 0),
+        })
+    _PIXABAY_CACHE[ck] = (_t.time(), [dict(c) for c in out])
+    return out
+
+
+def _search_nasa_images(keyword, timeout=_HTTP_TIMEOUT, cancel=None, orientation=""):
+    """NASA Image and Video Library (no key; NASA media is generally free to use, credit "NASA", no endorsement).
+    Space, Earth-from-orbit, aviation and science photos."""
+    if (cancel is not None and cancel.is_set()) or _is_nsfw_text(keyword) or BQ.script_lang(keyword) != "latin":
+        return []
+    try:
+        resp = requests.get("https://images-api.nasa.gov/search",
+                            params={"q": keyword, "media_type": "image", "page_size": 20},
+                            headers=_DL_UA, timeout=timeout)
+        if resp.status_code != 200:
+            return []
+        items = ((resp.json() or {}).get("collection") or {}).get("items") or []
+    except Exception:
+        return []
+    out = []
+    for it in items:
+        data = (it.get("data") or [{}])[0] or {}
+        nid = str(data.get("nasa_id") or "").strip()
+        thumb = ""
+        for ln in it.get("links") or []:
+            if ln.get("rel") == "preview" and str(ln.get("href") or "").startswith("https://"):
+                thumb = str(ln["href"])
+                break
+        if not nid or "~thumb" not in thumb:
+            continue
+        title = str(data.get("title") or "")
+        kws = data.get("keywords") or []
+        if _is_nsfw_text(title, kws):
+            continue
+        out.append({
+            "source": "nasa", "type": "image", "url": thumb.replace("~thumb", "~large"),
+            "alt_urls": [thumb.replace("~thumb", "~medium")], "id": f"nasa_{nid}",
+            "title": title, "tags": " ".join(str(k) for k in kws), "description": str(data.get("description") or "")[:400],
+            "page": f"https://images.nasa.gov/details/{quote(nid)}", "by": "NASA",
+        })
+    return out
+
+
 def resolve_broll_for_scene(keyword: str, orientation: str = "portrait",
                             pexels_key: str = "", pixabay_key: str = "",
                             cache_dir: str = "", used_remote_ids=None, used_paths=None,
                             cancel=None, download: bool = True, on_status=None,
-                            documentary_mode: bool = False, images_only: bool = False):
-    """Unified multi-layer B-Roll waterfall resolver (stops at first valid, unused downloadable asset).
-    Standard mode: Pexels -> Pixabay -> Internet Archive -> Wikipedia -> Openverse -> Wikimedia.
-    Documentary mode: Wikipedia -> Openverse -> Wikimedia -> Internet Archive -> Pexels -> Pixabay.
+                            documentary_mode: bool = False, images_only: bool = False, soft_avoid=None):
+    """Unified multi-layer B-Roll waterfall resolver (stops at first valid, unused, on-topic downloadable asset).
+    Standard mode: Pexels -> Pixabay -> Internet Archive -> Web images -> Wikipedia -> Openverse -> Wikimedia.
+    Documentary mode: Web images -> Wikipedia -> Openverse -> Wikimedia -> NASA -> Pexels / Pixabay photos
+    -> Internet Archive -> Pexels / Pixabay videos.
+    Web / archive results must mention the keyword in their title, tags or page, so nothing off-topic is placed.
+    `soft_avoid` (ids used in earlier runs) is skipped only while another on-topic result exists.
     """
     kw = (keyword or "").strip()
     if not kw:
@@ -670,8 +789,17 @@ def resolve_broll_for_scene(keyword: str, orientation: str = "portrait",
                     break
         return None
 
+    soft = soft_avoid if soft_avoid is not None else set()
+
+    def _ori_rank(c):
+        cw, ch = int(c.get("w") or 0), int(c.get("h") or 0)
+        if orientation not in ("landscape", "portrait") or cw <= 0 or ch <= 0:
+            return 1
+        if orientation == "landscape":
+            return 0 if cw >= ch else 2
+        return 0 if ch >= cw else 2
+
     def _try_fallbacks(layers):
-        import random as _rnd
         for src, fn in layers:
             if cancel is not None and cancel.is_set():
                 return None
@@ -684,29 +812,18 @@ def resolve_broll_for_scene(keyword: str, orientation: str = "portrait",
                     cands = list(fn(kw, timeout=_HTTP_TIMEOUT, cancel=cancel) or [])
             except Exception:
                 cands = []
-            # Prefer candidates whose dimensions match target player orientation (landscape vs portrait)
-            if orientation in ("landscape", "portrait") and cands:
-                def _ori_rank(c):
-                    cw, ch = int(c.get("w") or 0), int(c.get("h") or 0)
-                    if cw <= 0 or ch <= 0:
-                        return 1
-                    if orientation == "landscape":
-                        return 0 if cw >= ch else 2
-                    return 0 if ch >= cw else 2
-                cands.sort(key=_ori_rank)
-                # In documentary mode, shuffle only within matching/unknown orientation candidates (never promote wrong-orientation!)
-                if documentary_mode and len(cands) > 2:
-                    good = [c for c in cands if _ori_rank(c) <= 1]
-                    bad = [c for c in cands if _ori_rank(c) > 1]
-                    top_n = min(6, len(good))
-                    head = good[:top_n]
-                    _rnd.shuffle(head)
-                    cands = head + good[top_n:] + bad
-            elif documentary_mode and len(cands) > 2:
-                top_n = min(6, len(cands))
-                head = cands[:top_n]
-                _rnd.shuffle(head)
-                cands = head + cands[top_n:]
+            # Keep only results about the keyword (1 of 1-2 words, 2 of 3); best match first, then the site's order
+            need = max(1, (len(kw.split()) + 1) // 2)
+            ranked = []
+            for pos, c in enumerate(cands):
+                rel = BQ.relevance(kw, c.get("title"), c.get("tags"), c.get("description"), c.get("page"), c.get("url"))
+                if rel < need:
+                    continue
+                ranked.append((-rel, _ori_rank(c), pos, c))
+            ranked.sort(key=lambda r: r[:3])
+            cands = [r[3] for r in ranked]
+            fresh = [c for c in cands if src + str(c.get("id") or c.get("url") or "") not in soft]
+            cands = fresh + [c for c in cands if c not in fresh]  # earlier runs' picks only when nothing else fits
             for cand in cands:
                 if cancel is not None and cancel.is_set():
                     return None
@@ -715,9 +832,15 @@ def resolve_broll_for_scene(keyword: str, orientation: str = "portrait",
                     continue
                 if not download:
                     return {"source": src, "type": cand["type"], "url": cand["url"], "keyword": kw}
-                dl_path = download_and_verify_asset(
-                    cand["url"], cand["type"], cdir, src, kw, timeout=_HTTP_TIMEOUT, cancel=cancel,
-                )
+                dl_path = None
+                dl_url = cand["url"]
+                for u in [cand["url"]] + list(cand.get("alt_urls") or []):
+                    dl_path = download_and_verify_asset(
+                        u, cand["type"], cdir, src, kw, timeout=_HTTP_TIMEOUT, cancel=cancel,
+                    )
+                    if dl_path:
+                        dl_url = u
+                        break
                 if dl_path:
                     ap = os.path.abspath(dl_path)
                     if ap in used_p:
@@ -729,15 +852,28 @@ def resolve_broll_for_scene(keyword: str, orientation: str = "portrait",
                     return {
                         "source": cand.get("source") or src,
                         "type": cand["type"],
-                        "url": cand["url"],
+                        "url": dl_url,
                         "path": dl_path,
                         "keyword": kw,
                         "id": str(cand.get("id") or ""),
                         "title": cand.get("title") or kw,
+                        "by": cand.get("by") or "",
                         "page": cand.get("page") or "",
+                        "w": int(cand.get("w") or 0),
+                        "h": int(cand.get("h") or 0),
                         "ken_burns": cand["type"] == "image",
                     }
         return None
+
+    def _photos(fn, key):
+        return lambda k, timeout=_HTTP_TIMEOUT, cancel=None, orientation="": fn(
+            k, key=key, timeout=timeout, cancel=cancel, orientation=orientation)
+
+    photo_layers = (
+        ("nasa", _search_nasa_images),
+        ("pexels_photos", _photos(_search_pexels_photos, pexels_key)),
+        ("pixabay_photos", _photos(_search_pixabay_photos, pixabay_key)),
+    )
 
     if images_only:
         return _try_fallbacks((
@@ -746,7 +882,7 @@ def resolve_broll_for_scene(keyword: str, orientation: str = "portrait",
             ("wikipedia", _search_wikipedia_images),
             ("openverse", _search_openverse_images),
             ("wikimedia", _search_wikimedia_commons),
-        ))
+        ) + photo_layers)
 
     if documentary_mode:
         res = _try_fallbacks((
@@ -755,6 +891,7 @@ def resolve_broll_for_scene(keyword: str, orientation: str = "portrait",
             ("wikipedia", _search_wikipedia_images),
             ("openverse", _search_openverse_images),
             ("wikimedia", _search_wikimedia_commons),
+        ) + photo_layers + (
             ("internet_archive", _search_internet_archive),
         ))
         if res is not None:
@@ -829,16 +966,18 @@ def auto_find_and_fetch(caps, raw_words=None, selected_idx=-1, root="", orient="
     placements = []
     used_paths = set()
     used_remote_ids = set()
-    # In documentary mode, load recent remote IDs so every run fetches FRESH new images/videos from the web!
+    # In documentary mode, prefer images not used in recent runs (fresh look each time), but never at the cost of
+    # placing an off-topic picture: an earlier pick is still used when it is the only on-topic result.
     recent_file = os.path.join(fb_cache, "_doc_recent_used.json")
     recent_ids = []
     if documentary_mode and os.path.isfile(recent_file):
         try:
             import json as _rj
-            recent_ids = list(_rj.load(open(recent_file, encoding="utf-8")) or [])[-80:]
-            used_remote_ids.update(recent_ids)
+            with open(recent_file, encoding="utf-8") as fh:
+                recent_ids = [str(x) for x in (_rj.load(fh) or [])][-120:]
         except Exception:
             recent_ids = []
+    soft_avoid = set(recent_ids)
     tot = len(segments)
 
     def _aspect_warn(w, h, q):
@@ -857,6 +996,7 @@ def auto_find_and_fetch(caps, raw_words=None, selected_idx=-1, root="", orient="
         queries, kws = build_search_queries(seg.get("text") or "")
         if not queries:
             stats["failed_segments"] += 1
+            # Only filler words here ("dosto aaj hum baat karenge"): no search, the clip before it stays on screen
             stats["failed_details"].append(f"{seg['s']:.1f}s-{seg['e']:.1f}s (no visual keywords)")
             continue
         q_primary = queries[0]
@@ -894,7 +1034,7 @@ def auto_find_and_fetch(caps, raw_words=None, selected_idx=-1, root="", orient="
 
         # 1..5. Unified 5-layer waterfall: Pexels -> Pixabay -> Internet Archive -> Wikimedia -> ddgs Web Fallback
         resolved = None
-        for q_try in queries[:2]:
+        for q_try in queries[:4]:
             if cancel is not None and cancel.is_set():
                 break
             resolved = resolve_broll_for_scene(
@@ -910,6 +1050,7 @@ def auto_find_and_fetch(caps, raw_words=None, selected_idx=-1, root="", orient="
                 on_status=(lambda s_msg, i_=idx: on_progress((i_ + 0.45) / tot, f"Segment {i_ + 1}/{tot}: {s_msg}")) if on_progress else None,
                 documentary_mode=documentary_mode,
                 images_only=images_only,
+                soft_avoid=soft_avoid,
             )
             if resolved is not None:
                 break
@@ -989,8 +1130,9 @@ def auto_find_and_fetch(caps, raw_words=None, selected_idx=-1, root="", orient="
         try:
             import json as _rj
             os.makedirs(fb_cache, exist_ok=True)
+            keep = [x for x in recent_ids if x not in used_remote_ids] + sorted(used_remote_ids)
             with open(recent_file, "w", encoding="utf-8") as fh:
-                _rj.dump(list(used_remote_ids)[-120:], fh)
+                _rj.dump(keep[-120:], fh)
         except Exception:
             pass
     stats["clips_inserted"] = len(placements)
