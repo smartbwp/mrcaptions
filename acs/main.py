@@ -144,13 +144,19 @@ def selftest(args):
     log = open(os.path.splitext(out)[0] + "_selftest.log", "w", encoding="utf-8")
     t = time.time()
     nl = chr(10)
-    words, info = engine.transcribe(src, model, language=lang, on_log=lambda m: log.write(m + nl))
-    caps = captions.build_chunks(words)
-    log.write("captions: %d  lang=%s  %.1fs" % (len(caps), info.language, time.time() - t) + nl)
-    log.write(" | ".join(captions.text_of(c) for c in caps) + nl)
-    open(os.path.splitext(out)[0] + ".srt", "w", encoding="utf-8-sig").write(captions.to_srt(caps))
-    mi = media.probe(src)
-    exporter.export_video(src, caps, resolve(templates.get(tid), {}), mi, out, canvas=(1080, 1920))
+    try:
+        words, info = engine.transcribe(src, model, language=lang, on_log=lambda m: log.write(m + nl))
+        caps = captions.build_chunks(words)
+        log.write("captions: %d  lang=%s  %.1fs" % (len(caps), info.language, time.time() - t) + nl)
+        log.write(" | ".join(captions.text_of(c) for c in caps) + nl)
+        open(os.path.splitext(out)[0] + ".srt", "w", encoding="utf-8-sig").write(captions.to_srt(caps))
+        mi = media.probe(src)
+        exporter.export_video(src, caps, resolve(templates.get(tid), {}), mi, out, canvas=(1080, 1920))
+    except Exception:
+        import traceback
+        log.write("selftest FAILED " + traceback.format_exc() + nl)
+        log.close()
+        os._exit(1)  # don't wait for background workers of the failed job: the test result is in the log
     log.write("export ok %.1fs gpu=%s" % (time.time() - t, engine.gpu_status()) + nl)
     log.close()
     return 0

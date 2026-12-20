@@ -57,8 +57,9 @@ class CaptionStream:
         self.written = 0
 
     def input_args(self):
-        return ["-f", "rawvideo", "-pix_fmt", "rgba", "-s", "%dx%d" % (self.W, self.band_h),
-                "-framerate", "%.6f" % self.fps, "-thread_queue_size", "64", "-i", "pipe:0"]
+        from .media import input_queue_args  # FFmpeg 9 refuses -thread_queue_size on an input
+        return (["-f", "rawvideo", "-pix_fmt", "rgba", "-s", "%dx%d" % (self.W, self.band_h),
+                 "-framerate", "%.6f" % self.fps] + input_queue_args(64) + ["-i", "pipe:0"])
 
     def _entry(self, t):
         i = bisect.bisect_right(self._starts, t) - 1

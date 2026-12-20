@@ -141,9 +141,10 @@ jobs:
           }
           function Check($name, $dir) {
             Write-Host "===== $name"
+            & "$dir\_internal\bin\ffmpeg.exe" -hide_banner -version | Select-Object -First 1 | Out-Host
             $out = "$PWD\e2e\$name.mp4"
             $p = Start-Process "$dir\MrCaptions.exe" -ArgumentList "--selftest", "$PWD\e2e\clip.mp4", $out, "tiny", "en" -PassThru
-            if (-not $p.WaitForExit(600000)) { $p.Kill(); Write-Host "selftest TIMEOUT" }
+            if (-not $p.WaitForExit(600000)) { $p.Kill(); Write-Host "selftest TIMEOUT" } else { Write-Host "selftest exit $($p.ExitCode)" }
             $log = "$PWD\e2e\${name}_selftest.log"
             if (Test-Path $log) { Get-Content $log | Out-Host }
             $ok = (Test-Path $out) -and ((Get-Item $out).Length -gt 10000) -and (Test-Path $log) -and (Select-String -Path $log -Pattern "export ok" -Quiet)

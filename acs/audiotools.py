@@ -5,7 +5,7 @@ import subprocess
 import time
 
 from . import sequence as Q
-from .media import NOWIN
+from .media import NOWIN, input_queue_args
 from .paths import tool
 
 FILLERS = {"um", "umm", "ummm", "uh", "uhh", "uhm", "hmm", "hmmm", "mm", "mmm", "er", "erm", "ah", "ahh", "aa", "aaa",
@@ -89,11 +89,11 @@ class Recorder:
 
     def __init__(self, out, mic=None, fps=30, nvenc=False, hw=None):
         self.out = out
-        cmd = [tool("ffmpeg"), "-hide_banner", "-y", "-v", "error",
-               "-thread_queue_size", "1024", "-f", "gdigrab", "-framerate", str(fps), "-draw_mouse", "1",
-               "-i", "desktop"]
+        q = input_queue_args(1024)  # [] on FFmpeg 9, which refuses it on an input
+        cmd = [tool("ffmpeg"), "-hide_banner", "-y", "-v", "error"] + q + [
+               "-f", "gdigrab", "-framerate", str(fps), "-draw_mouse", "1", "-i", "desktop"]
         if mic:
-            cmd += ["-thread_queue_size", "1024", "-f", "dshow", "-i", "audio=" + mic]
+            cmd += q + ["-f", "dshow", "-i", "audio=" + mic]
         hw = hw or ("nvenc" if nvenc else None)
         if hw == "nvenc":
             cmd += ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "21"]

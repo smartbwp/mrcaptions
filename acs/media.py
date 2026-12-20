@@ -16,6 +16,27 @@ def run(cmd, **kw):
 
 
 _PROBE_CACHE = {}
+_IQS = {}
+
+
+def input_queue_args(n):
+    """["-thread_queue_size", n] for the next input, when this FFmpeg takes it as an input option. FFmpeg 9 dropped
+    the input option (it is only a muxer option there) and refuses to start with it ("Error parsing options for
+    input file"); older builds want it for live inputs (screen, microphone, pipes). Checked once per FFmpeg."""
+    exe = tool("ffmpeg")
+    ok = _IQS.get(exe)
+    if ok is None:
+        try:
+            r = subprocess.run([exe, "-hide_banner", "-nostdin", "-v", "error", "-f", "lavfi", "-thread_queue_size", "8",
+                                "-i", "nullsrc=s=16x16:d=0.04", "-f", "null", "-"],
+                               capture_output=True, creationflags=NOWIN, timeout=15)
+            ok = r.returncode == 0
+        except Exception:
+            ok = False
+        _IQS[exe] = ok
+    return ["-thread_queue_size", str(int(n))] if ok else []
+
+
 _PROBE_LOCK = __import__("threading").Lock()
 
 
