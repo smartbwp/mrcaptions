@@ -1,5 +1,7 @@
-# Builds the Windows installer (MrCaptions-Setup-<version>.exe) on GitHub's own Windows PC.
-# The result is a download on the run's page (Artifacts). It publishes nothing by itself.
+# Builds the Windows installer (MrCaptions-Setup-<version>.exe) and the update patch (MrCaptions-Patch-<version>.zip)
+# on GitHub's own Windows PC, and tests both there: the tests, a fresh install, and the last release updated with
+# the patch (captions + export, and the window opening). The results are downloads on the run's page (Artifacts).
+# It publishes nothing by itself.
 name: Build Windows installer
 
 on:
@@ -11,10 +13,14 @@ on:
 permissions:
   contents: read
 
+env:
+  MRC_NO_TELEMETRY: "1"   # test runs here must not count as users
+  GH_TOKEN: ${{ github.token }}
+
 jobs:
   build:
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
 
@@ -28,7 +34,8 @@ jobs:
           python -m venv .venv
           .venv\Scripts\python.exe -m pip install --upgrade pip
           # onnxruntime: background removal and the offline voice need it
-          .venv\Scripts\python.exe -m pip install -r requirements.txt pyinstaller onnxruntime
+          .venv\Scripts\python.exe -m pip install -r requirements.txt pyinstaller onnxruntime -c build-constraints.txt
+          .venv\Scripts\python.exe -m pip freeze
 
       - name: Version
         id: ver
@@ -61,6 +68,25 @@ jobs:
           Remove-Item temp\ffmpeg.zip, temp\ffmpeg_x -Recurse -Force
           bin\ffmpeg.exe -hide_banner -version | Select-Object -First 1
 
+      - name: Tests (Windows)
+        id: tests
+        continue-on-error: true
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          $env:PATH = "$PWD\bin;$env:PATH"
+          $fail = 0
+          foreach ($t in "disk_full_test", "doc_images_test", "voicefx_test", "preview_perf_test") {
+            Write-Host "===== $t"
+            $p = Start-Process .venv\Scripts\python.exe -ArgumentList "tests\$t.py" -NoNewWindow -PassThru `
+                   -RedirectStandardOutput "temp\$t.out" -RedirectStandardError "temp\$t.err"
+            if (-not $p.WaitForExit(900000)) { $p.Kill(); Write-Host "TIMEOUT $t"; $fail++ }
+            Get-Content "temp\$t.out", "temp\$t.err" | Select-Object -Last 40
+            if ($p.ExitCode) { Write-Host "FAILED $t (exit $($p.ExitCode))"; $fail++ }
+          }
+          if ($fail) { throw "$fail test file(s) failed" }
+
       - name: Build the app (PyInstaller + FFmpeg)
         shell: pwsh
         run: |
@@ -78,8 +104,101 @@ jobs:
           Get-ChildItem release | Format-Table Name, @{n="MB";e={[math]::Round($_.Length/1MB)}}
           Get-ChildItem dist\MrCaptions -Recurse | Measure-Object Length -Sum | ForEach-Object { "App folder: {0:N0} MB" -f ($_.Sum/1MB) }
 
+      - name: Update patch (checked against the last release's exe)
+        id: patch
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force last | Out-Null
+          $tag = gh release view -R ${{ github.repository }} --json tagName -q .tagName
+          Write-Host "Last release: $tag"
+          "last=$tag" >> $env:GITHUB_OUTPUT
+          gh release download $tag -R ${{ github.repository }} -D last -p "MrCaptions-Patch-*.zip" -p "MrCaptions-Setup-*.exe"
+          Expand-Archive (Get-ChildItem last\MrCaptions-Patch-*.zip)[0].FullName last\patch -Force
+          .venv\Scripts\python.exe .github\scripts\patch_check.py last\patch\MrCaptions.exe dist\MrCaptions\MrCaptions.exe dist\MrCaptions temp\patch_extra.txt
+          if ($LASTEXITCODE) { throw "patch check failed" }
+          powershell -ExecutionPolicy Bypass -File make_patch.ps1 ${{ steps.ver.outputs.version }} -Extra temp\patch_extra.txt
+          if ($LASTEXITCODE) { throw "make_patch failed" }
+
+      - name: Test on Windows (fresh install, and last release + patch)
+        id: e2e
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $v = "${{ steps.ver.outputs.version }}"
+          New-Item -ItemType Directory -Force e2e | Out-Null
+          # a short clip with real English speech (Windows' own voice) for captions
+          Add-Type -AssemblyName System.Speech
+          $sp = New-Object System.Speech.Synthesis.SpeechSynthesizer
+          $sp.SetOutputToWaveFile("$PWD\e2e\speech.wav")
+          $sp.Speak("Hello everyone. Today we test captions for this video. Thank you for watching, and see you next time.")
+          $sp.Dispose()
+          bin\ffmpeg.exe -hide_banner -v error -y -f lavfi -i "testsrc2=size=720x1280:rate=30" -i e2e\speech.wav -shortest -c:v libx264 -pix_fmt yuv420p -c:a aac e2e\clip.mp4
+          $fail = 0
+          function Install($setup, $dir) {
+            $p = Start-Process $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=$dir" -PassThru -Wait
+            if ($p.ExitCode) { throw "install $setup failed: $($p.ExitCode)" }
+          }
+          function Check($name, $dir) {
+            Write-Host "===== $name"
+            $out = "$PWD\e2e\$name.mp4"
+            $p = Start-Process "$dir\MrCaptions.exe" -ArgumentList "--selftest", "$PWD\e2e\clip.mp4", $out, "tiny", "en" -PassThru
+            if (-not $p.WaitForExit(600000)) { $p.Kill(); Write-Host "selftest TIMEOUT" }
+            $log = "$PWD\e2e\${name}_selftest.log"
+            if (Test-Path $log) { Get-Content $log | Out-Host }
+            $ok = (Test-Path $out) -and ((Get-Item $out).Length -gt 10000) -and (Test-Path $log) -and (Select-String -Path $log -Pattern "export ok" -Quiet)
+            # the window: starts and stays open (the editor and the new modules load)
+            $w = Start-Process "$dir\MrCaptions.exe" -PassThru
+            Start-Sleep 40
+            $alive = -not $w.HasExited
+            if ($alive) { Stop-Process -Id $w.Id -Force } else { Write-Host "window exited with $($w.ExitCode)" }
+            $ml = "$dir\userdata\mrcaptions.log"
+            if (Test-Path $ml) { Write-Host "--- mrcaptions.log"; Get-Content $ml | Select-Object -Last 60 | Out-Host }
+            $errs = @(if (Test-Path $ml) { Select-String -Path $ml -Pattern "^ERROR|Traceback" })
+            Write-Host ("RESULT {0}: captions+export {1}, window {2}, log errors {3}" -f $name, $ok, $alive, $errs.Count)
+            return [bool]($ok -and $alive -and $errs.Count -eq 0)
+          }
+          # 1. fresh install of the new version
+          Install (Get-ChildItem release\MrCaptions-Setup-*.exe)[0].FullName "C:\t\fresh"
+          if (-not (Check "fresh" "C:\t\fresh")) { $fail++ }
+          # 2. the last release, updated the way the Update button does it (patch copied over the app)
+          if (Test-Path "release\MrCaptions-Patch-$v.zip") {
+            Install (Get-ChildItem last\MrCaptions-Setup-*.exe)[0].FullName "C:\t\upd"
+            Expand-Archive "release\MrCaptions-Patch-$v.zip" e2e\p -Force
+            robocopy e2e\p "C:\t\upd" /E /R:2 /W:1 /NP | Out-Null
+            if (-not (Check "patched" "C:\t\upd")) { $fail++ }
+          } else { Write-Host "no patch to test"; $fail++ }
+          $global:LASTEXITCODE = 0  # robocopy's "files copied" code is not a failure
+          if ($fail) { throw "$fail Windows check(s) failed" }
+
       - uses: actions/upload-artifact@v4
         with:
           name: MrCaptions-Setup-${{ steps.ver.outputs.version }}
           path: release/MrCaptions-Setup-*.exe
           retention-days: 30
+
+      - uses: actions/upload-artifact@v4
+        if: steps.patch.outcome == 'success'
+        with:
+          name: MrCaptions-Patch-${{ steps.ver.outputs.version }}
+          path: release/MrCaptions-Patch-*.zip
+          retention-days: 30
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results
+          path: |
+            temp/*.out
+            temp/*.err
+            temp/patch_extra.txt
+            e2e/*.log
+            e2e/*.mp4
+          retention-days: 14
+
+      - name: Summary
+        if: always()
+        shell: pwsh
+        run: |
+          "tests=${{ steps.tests.outcome }} patch=${{ steps.patch.outcome }} windows-checks=${{ steps.e2e.outcome }}"
+          if ("${{ steps.tests.outcome }}" -ne "success" -or "${{ steps.patch.outcome }}" -ne "success" -or "${{ steps.e2e.outcome }}" -ne "success") { throw "something failed, see the steps above" }

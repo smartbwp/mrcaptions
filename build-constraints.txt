@@ -1,0 +1,11 @@
+# Library versions for the Windows build, the same as in the released 1.4.3 app (read from its MrCaptions.exe).
+# The update patch ships only MrCaptions.exe, so a library whose version moves needs its _internal folder in the
+# patch too (.github/scripts/patch_check.py finds those). Keeping these the same keeps the patch small.
+numpy==2.5.5
+av==19.0.2
+onnxruntime==1.32.0
+huggingface_hub==2.6.0
+charset-normalizer==3.5.3
+multidict==7.3.0
+yarl==1.25.1
+aiohttp==3.14.5

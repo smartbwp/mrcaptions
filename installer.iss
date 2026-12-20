@@ -1,7 +1,7 @@
 ; MrCaptions installer (Inno Setup 6). Build:  ISCC installer.iss   (after build.ps1)
 ; Installs for the current user (no admin needed), so projects, models and updates can be written next to the app.
 #ifndef AppVer
-#define AppVer "1.4.3"
+#define AppVer "1.4.4"
 #endif
 [Setup]
 AppId={{8F3C2A7E-5B1D-4E2A-9C61-4D7B2E0A1F55}
