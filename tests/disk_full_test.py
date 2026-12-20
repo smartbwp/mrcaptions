@@ -200,7 +200,9 @@ def test_caption_frames_stop_at_first_full_disk():
             for i in range(400)]
     plan = [(c["s"], c["e"], c, c["s"] + 1e-4) for c in caps]
     try:
-        with mock.patch.object(AEM, "_write_pam", write), mock.patch.object(AEM, "draw_caption", lambda *a: None):
+        # the old temp-file path (MRC_CAPTION_FILES=1); normally captions are piped into FFmpeg (no files)
+        with mock.patch.object(AEM, "_write_pam", write), mock.patch.object(AEM, "draw_caption", lambda *a: None), \
+                mock.patch.dict(os.environ, {"MRC_CAPTION_FILES": "1"}):
             try:
                 AEM._draw_cropped_pam_captions(plan, {}, 64, 64, d, lambda *a: None, None, 4)
                 raise AssertionError("expected OSError")
@@ -267,6 +269,51 @@ def test_export_precheck_and_ffmpeg_disk_full():
                         assert not e.precheck and DS.is_disk_full(e.__cause__)
                 assert len(runs) == 1, "ran %d more encoders on a full disk" % (len(runs) - 1)
                 assert not os.path.exists(os.path.join(AEM.TEMP, "export"))
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def test_precheck_counts_caption_frames_only_as_files():
+    """Captions piped into FFmpeg (the default) take no disk, so the pre-check must not ask room for them;
+    with MRC_CAPTION_FILES=1 the frames are files again and are counted."""
+    if not FFMPEG:
+        print("  (skipped: no ffmpeg)")
+        return
+    from acs import adaptive_export_manager as AEM, media as M, sequence as Q
+    d = tempfile.mkdtemp()
+    seen = []
+
+    class Stop(Exception):
+        pass
+
+    def check(needs, job="export", reserve=0, hint=""):
+        seen.append(dict((os.path.basename(p), n) for p, n in needs))
+        raise Stop()
+
+    real_decide = AEM.AI.decide_pipeline
+
+    def decide(*a, **k):
+        plan = real_decide(*a, **k)
+        plan["caption_mode"] = "pam_crop"
+        return plan
+
+    caps = [{"s": i * 0.5, "e": i * 0.5 + 0.5, "text": "w", "words": [{"t": "w", "s": i * 0.5, "e": i * 0.5 + 0.5}]}
+            for i in range(4)]
+    try:
+        with mock.patch.object(AEM, "TEMP", os.path.join(d, "temp")):
+            clips = [Q.make_clip(_source(d), M.probe(os.path.join(d, "src.mp4")))]
+            out = os.path.join(d, "out.mp4")
+            for env in ("", "1"):
+                with mock.patch.object(AEM.DS, "check_space", check), \
+                        mock.patch.object(AEM.AI, "decide_pipeline", decide), \
+                        mock.patch.dict(os.environ, {"MRC_CAPTION_FILES": env}):
+                    try:
+                        AEM.adaptive_export_edit(clips, [], caps, {"mode": "word", "anim": "none", "hi_scale": 1.0}, out, 640, 360, 30)
+                    except Stop:
+                        pass
+        assert len(seen) == 2, seen
+        assert seen[0]["export"] == 0, "piped captions counted as temp files: %r" % seen[0]
+        assert seen[1]["export"] > 0, "caption files not counted: %r" % seen[1]
     finally:
         shutil.rmtree(d, ignore_errors=True)
 

@@ -535,12 +535,14 @@ def _adaptive_export_edit_impl(clips, aclips, caps, st, out, W, H, fps=30.0, bg=
     if check_space:
         # 0. Enough free space? Output: the Export window's size estimate. Temp: caption frames (exact),
         #    intermediate pre-baked video (near-lossless, ~4x the output) and the long-path copy.
+        #    Caption frames only count when they are written as files (MRC_CAPTION_FILES=1); normally
+        #    they are piped into FFmpeg (acs/caption_stream.py) and use no disk.
         need_out = DS.video_bytes(total, W, H, fps, quality, comp_lvl)
         need_tmp = need_out if long_out else 0
         if len(clips) > single_pass_limit or len(aclips) > 35:
             need_tmp += 4 * DS.video_bytes(total, W, H, fps, "high")
         need_caps = 0
-        if plan["caption_mode"] == "pam_crop":
+        if plan["caption_mode"] == "pam_crop" and not CS.enabled():
             cplan = _caption_plan(caps, st, total, plan["anim_fps"])
             _by, _bh = _caption_band(st, W, H)
             need_caps = sum(1 for x in cplan if x[2] is not None) * W * _bh * 4
