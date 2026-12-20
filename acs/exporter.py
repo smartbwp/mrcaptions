@@ -127,12 +127,13 @@ def _prebake_clips(clips, W, H, fps, bg, fit, work, cancel, prog=None, hw=None):
 
 def export_edit(clips, aclips, caps, st, out, W, H, fps=30.0, bg="#000000", encoder="auto", quality="high",
                 fast=False, on_progress=None, cancel=None, _hw=True, fit="fit", overlays=None, compress=False, fx=None,
-                preset_name="Custom", codec="auto"):
+                preset_name="Custom", codec="auto", check_space=True):
     from .adaptive_export_manager import adaptive_export_edit
     return adaptive_export_edit(
         clips, aclips, caps, st, out, W, H, fps=fps, bg=bg, encoder=encoder,
         quality=quality, fast=fast, on_progress=on_progress, cancel=cancel,
         _hw=_hw, fit=fit, overlays=overlays, compress=compress, fx=fx, preset_name=preset_name, codec=codec,
+        check_space=check_space,
     )
 
 

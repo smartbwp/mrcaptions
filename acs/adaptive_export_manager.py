@@ -1,5 +1,6 @@
 """Adaptive Export Manager: coordinates hardware detection, cached benchmarks, AI pipeline selection,
 fast libass / cropped-PAM caption rendering, structured progress monitoring, and automatic fallback."""
+import errno
 import logging
 import os
 import shutil
@@ -11,6 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from PySide6.QtGui import QImage, QPainter
 
 from . import ai_decision_engine as AI
+from . import diskspace as DS
 from . import assgen as AG
 from . import encoder_benchmark as EB
 from . import export_monitor as EM
@@ -170,10 +172,18 @@ def _draw_cropped_pam_captions(plan, st, W, H, work, prog, cancel, threads):
     done = [0]
     done_lock = threading.Lock()
     tls = threading.local()
+    failed = threading.Event()  # a full disk fails every worker: stop the rest at the first error
 
     def draw(i):
-        if cancel is not None and cancel.is_set():
+        if failed.is_set() or (cancel is not None and cancel.is_set()):
             return
+        try:
+            _draw_one(i)
+        except Exception:
+            failed.set()
+            raise
+
+    def _draw_one(i):
         im = getattr(tls, "im", None)
         if im is None:
             im = QImage(W, H, QImage.Format_RGBA8888)
@@ -419,24 +429,61 @@ def _prebake_timeline_segments(clips, aclips, W, H, fps, bg, fit, work, cancel, 
 
 def adaptive_export_edit(clips, aclips, caps, st, out, W, H, fps=30.0, bg="#000000", encoder="auto",
                          quality="high", fast=False, on_progress=None, cancel=None, _hw=True,
-                         fit="fit", overlays=None, compress=False, fx=None, preset_name="Custom", codec="auto"):
-    """Full adaptive export orchestration preserving all timeline layers, audio tracks, effects, and captions."""
+                         fit="fit", overlays=None, compress=False, fx=None, preset_name="Custom", codec="auto",
+                         check_space=True):
+    """Full adaptive export orchestration preserving all timeline layers, audio tracks, effects, and captions.
+
+    check_space: compare free space with what the export needs before starting (DiskFullError if short).
+    A drive that fills mid-export also ends in DiskFullError, after the half-written files are removed."""
     from .task_scheduler import P_PROXY, SCHEDULER
     SCHEDULER.pause_low_priority(P_PROXY)
     SCHEDULER.cancel_low_priority(P_PROXY)
+    t0 = time.time()
     try:
         return _adaptive_export_edit_impl(
             clips, aclips, caps, st, out, W, H, fps=fps, bg=bg, encoder=encoder,
             quality=quality, fast=fast, on_progress=on_progress, cancel=cancel, _hw=_hw,
             fit=fit, overlays=overlays, compress=compress, fx=fx, preset_name=preset_name, codec=codec,
+            check_space=check_space,
         )
+    except Exception as e:
+        _raise_if_disk_full(e, out, t0)
+        raise
     finally:
         SCHEDULER.resume_all()
 
 
+def _raise_if_disk_full(e, out, t0):
+    """Turn a full-disk failure (OSError ENOSPC, FFmpeg's "No space left on device", or an empty output while
+    a drive is nearly full) into DiskFullError, after removing the export's temp folder and partial output."""
+    work = os.path.join(TEMP, "export")
+    full = DS.is_disk_full(e)
+    if not full and "Export validation failed" in str(e):
+        free = DS.tightest([out, TEMP])[1]
+        full = free is not None and free < 512 * DS.MB
+    if not full:
+        return
+    if isinstance(e, DS.DiskFullError) and e.precheck:
+        shutil.rmtree(work, ignore_errors=True)
+        raise e
+    fname = None
+    x = e
+    while x is not None and fname is None:
+        if isinstance(x, OSError) and x.filename:
+            fname = x.filename
+        x = x.__cause__ or x.__context__
+    # measured before the clean-up gives the space back
+    drive, free = (DS.drive_of(fname), DS.free_bytes(fname)) if fname else DS.tightest([out, TEMP])
+    shutil.rmtree(work, ignore_errors=True)
+    DS.remove_partial(out, t0)
+    log.warning("Export stopped: drive %s is full (%s)", drive, str(e)[-200:])
+    raise DS.DiskFullError(drive, free=free, job="export") from e
+
+
 def _adaptive_export_edit_impl(clips, aclips, caps, st, out, W, H, fps=30.0, bg="#000000", encoder="auto",
                                quality="high", fast=False, on_progress=None, cancel=None, _hw=True,
-                               fit="fit", overlays=None, compress=False, fx=None, preset_name="Custom", codec="auto"):
+                               fit="fit", overlays=None, compress=False, fx=None, preset_name="Custom", codec="auto",
+                               check_space=True):
     raw_prog = on_progress or (lambda f, msg="": None)
     _max_p = [0.0]
 
@@ -476,13 +523,32 @@ def _adaptive_export_edit_impl(clips, aclips, caps, st, out, W, H, fps=30.0, bg=
              plan["method_label"], plan["caption_mode"], plan["ff_threads"], plan["low_end_mode"], plan["reason"])
     prog(0.02, f"{plan['method_label']} · {plan['reason']}")
 
+    single_pass_limit = 85 if plan["low_end_mode"] else 180
+    long_out = os.name == "nt" and len(os.path.abspath(out)) > 240
+    cplan = None
+    if check_space:
+        # 0. Enough free space? Output: the Export window's size estimate. Temp: caption frames (exact),
+        #    intermediate pre-baked video (near-lossless, ~4x the output) and the long-path copy.
+        need_out = DS.video_bytes(total, W, H, fps, quality, comp_lvl)
+        need_tmp = need_out if long_out else 0
+        if len(clips) > single_pass_limit or len(aclips) > 35:
+            need_tmp += 4 * DS.video_bytes(total, W, H, fps, "high")
+        need_caps = 0
+        if plan["caption_mode"] == "pam_crop":
+            cplan = _caption_plan(caps, st, total, plan["anim_fps"])
+            _by, _bh = _caption_band(st, W, H)
+            need_caps = sum(1 for x in cplan if x[2] is not None) * W * _bh * 4
+        need_tmp += need_caps
+        hint = ("Most of it is temporary caption frames. Fast export draws most caption styles without them."
+                if need_caps > need_out and not fast else "")
+        DS.check_space([(out, need_out), (work, need_tmp)], job="export", hint=hint)
+
     # 1. Background removal masks
     from . import bgremove as BR
     if BR.missing(clips):
         BR.ensure(clips, lambda f, m="": prog(0.25 * f, m), cancel)
 
     # 2. Memory-safe clip batching only when needed (single-pass avoids intermediate video files!)
-    single_pass_limit = 85 if plan["low_end_mode"] else 180
     if len(clips) > single_pass_limit:
         clips = _prebake_clips(clips, W, H, fps, bg, fit, work, cancel, prog=prog,
                                hw=plan["backend"], batch_size=plan["prebake_batch"])
@@ -500,7 +566,8 @@ def _adaptive_export_edit_impl(clips, aclips, caps, st, out, W, H, fps=30.0, bg=
             log.warning("Fast libass caption generation fell back to cropped PAM: %s", e)
             cap_mode = "pam_crop"
     if cap_mode == "pam_crop":
-        cplan = _caption_plan(caps, st, total, plan["anim_fps"])
+        if cplan is None:
+            cplan = _caption_plan(caps, st, total, plan["anim_fps"])
         cap_lst, band_y = _draw_cropped_pam_captions(cplan, st, W, H, work, prog, cancel, plan["cap_workers"])
 
     cap_prog_base = 0.30 if cap_mode == "pam_crop" else 0.04
@@ -578,7 +645,6 @@ def _adaptive_export_edit_impl(clips, aclips, caps, st, out, W, H, fps=30.0, bg=
 
     big = W * H > 2560 * 1440
     ab = EP.PRESETS.get(preset_name, {}).get("audio_bitrate") or {"extreme": "96k", "normal": "128k", "low": "160k"}.get(comp_lvl, "192k")
-    long_out = os.name == "nt" and len(os.path.abspath(out)) > 240
     render_out = os.path.join(work, "out" + (os.path.splitext(out)[1] or ".mp4")) if long_out else out
     flags = M.NOWIN | (0x00004000 if os.name == "nt" else 0)
 
@@ -641,6 +707,9 @@ def _adaptive_export_edit_impl(clips, aclips, caps, st, out, W, H, fps=30.0, bg=
             err_txt = open(err_log, "r", encoding="utf-8", errors="replace").read()
         except Exception:
             err_txt = ""
+        if p.returncode != 0 and DS.is_disk_full(err_txt):
+            # every other encoder would hit the same full drive: stop here instead of falling back
+            raise OSError(errno.ENOSPC, "No space left on device (FFmpeg): " + err_txt[-300:])
         return p.returncode, err_txt
 
     def _on_fb(old_att, new_att, reason):

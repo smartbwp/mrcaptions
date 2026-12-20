@@ -344,8 +344,27 @@ def _exception_event(etype, emsg, frames, context, handled, tb_str, extra):
     return props
 
 
+def _is_disk_full(msg=None, exc=None):
+    try:
+        from . import diskspace
+        return diskspace.is_disk_full(exc[1] if exc else None) or diskspace.is_disk_full(msg)
+    except Exception:
+        return False
+
+
+def _capture_disk_full(context):
+    """A full drive is the user's PC, not a bug in the app: count it as a plain event, not an $exception."""
+    key = ("disk_full", context)
+    if key in _SENT_ERRORS:
+        return False
+    _SENT_ERRORS.add(key)
+    return capture("disk_full", {"error_context": context, "app_version": __version__})
+
+
 def capture_exception(exc_type, exc_value, exc_tb, context="unhandled", extra=None, sync=False):
     """Send a crash to PostHog Error Tracking: type, message and stack trace in the format it reads."""
+    if _is_disk_full(exc=(exc_type, exc_value, exc_tb)):
+        return _capture_disk_full(context)
     try:
         etype = getattr(exc_type, "__name__", str(exc_type))
         emsg = str(exc_value or "")[:500]
@@ -364,6 +383,8 @@ def capture_error(context, message, extra=None, exc=None):
     msg = str(message or "")[:500]
     if not msg or "cancel" in msg.lower():
         return False
+    if _is_disk_full(msg, exc):
+        return _capture_disk_full(context)
     try:
         etype = "AppError:%s" % context
         tb_str = msg[-3000:]
