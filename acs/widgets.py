@@ -340,37 +340,32 @@ class VideoView(_VideoViewBase):
         w, h = self.W * k, self.H * k
         return QRectF(r.x() + (r.width() - w) / 2, r.y() + (r.height() - h) / 2, w, h)
 
+    def base_params(self, has_fx=False):
+        """How the player shrinks a frame before colour / effects (UI thread; the worker threads get a copy)."""
+        pq = getattr(self, "preview_quality", "auto")
+        tr = self.target_rect()
+        dpr = 1.0 if self.playing else self.devicePixelRatioF()
+        lim = max(64, int(max(tr.width(), tr.height()) * dpr * (1.6 if self.zoom and self.zoom > 1.01 else 1.0)))
+        if self.playing and pq != "full":
+            # Keep playback sharp (up to 1280px / 720p normal, 854px / 480p with heavy pixel FX). Low-end
+            # profiles and memory pressure preview lighter (854px / 640px) so playback keeps its frame rate.
+            from .playback_optimizer import PLAYBACK_OPT as _PO
+            light = getattr(_PO, "lightweight", False) or _PO.quality_scale < 0.99
+            lim = min(lim, (640 if has_fx else 854) if light else (854 if has_fx else 1280))
+        return (pq, bool(self.half), bool(self.playing), lim)
+
     def _adjusted(self, frame, has_fx=False):
         """The frame with the current clip's colour (look / adjust), downscaled BEFORE heavy per-pixel work."""
-        if frame is not None and not frame.isNull():
-            pq = getattr(self, "preview_quality", "auto")
-            if pq == "quarter" and frame.width() > 320:
-                k = (frame.cacheKey(), "quarter")
-                if self._half_cache[0] != k:
-                    self._half_cache = (k, frame.scaled(max(160, frame.width() // 4), max(90, frame.height() // 4),
-                                                        Qt.IgnoreAspectRatio, Qt.FastTransformation))
-                frame = self._half_cache[1]
-            elif (pq == "half" or self.half or (pq == "auto" and self.playing and frame.width() > 960)) and frame.width() > 640:
-                k = (frame.cacheKey(), "half")
-                if self._half_cache[0] != k:
-                    self._half_cache = (k, frame.scaled(frame.width() // 2, frame.height() // 2, Qt.IgnoreAspectRatio,
-                                                        Qt.FastTransformation))
-                frame = self._half_cache[1]
-            tr = self.target_rect()
-            dpr = 1.0 if self.playing else self.devicePixelRatioF()
-            lim = max(64, int(max(tr.width(), tr.height()) * dpr * (1.6 if self.zoom and self.zoom > 1.01 else 1.0)))
-            if self.playing and pq != "full":
-                # Keep playback sharp (up to 1280px / 720p normal, 854px / 480p with heavy pixel FX). Low-end
-                # profiles and memory pressure preview lighter (854px / 640px) so playback keeps its frame rate.
-                from .playback_optimizer import PLAYBACK_OPT as _PO
-                light = getattr(_PO, "lightweight", False) or _PO.quality_scale < 0.99
-                lim = min(lim, (640 if has_fx else 854) if light else (854 if has_fx else 1280))
-            if max(frame.width(), frame.height()) > lim * 1.15:
-                k = (frame.cacheKey(), lim, self.playing)
-                if getattr(self, "_fit_cache", (None,))[0] != k:
-                    mode = Qt.FastTransformation if pq == "quarter" else Qt.SmoothTransformation
-                    self._fit_cache = (k, frame.scaled(lim, lim, Qt.KeepAspectRatio, mode))
-                frame = self._fit_cache[1]
+        pre = getattr(self, "_pre_adj", None)
+        if pre is not None and frame is not None and not frame.isNull() and frame.cacheKey() == pre[0]:
+            # the worker threads already shrank this frame (and coloured it, when the clip's settings still match)
+            if pre[1] == main_sig(self.adj_clip, self.playing):
+                return pre[2]
+        elif frame is not None and not frame.isNull():
+            k = (frame.cacheKey(),) + self.base_params(has_fx)
+            if getattr(self, "_fit_cache", (None,))[0] != k:
+                self._fit_cache = (k, base_scale(frame, k[1:]))
+            frame = self._fit_cache[1]
         if frame is not None and not frame.isNull() and self.adj_clip is not None:
             frame = tf_image(frame, self.adj_clip, self.__dict__.setdefault("_tf_cache", {}),
                              getattr(self, "adj_src_t", None))
@@ -1236,6 +1231,47 @@ class VideoView(_VideoViewBase):
 
     def leaveEvent(self, e):
         self.update()
+
+
+def base_scale(frame, params):
+    """The player's frame shrunk for the view (quarter / half preview, then the view size): pure, any thread."""
+    pq, half, playing, lim = params
+    if frame is None or frame.isNull():
+        return frame
+    if pq == "quarter" and frame.width() > 320:
+        frame = frame.scaled(max(160, frame.width() // 4), max(90, frame.height() // 4),
+                             Qt.IgnoreAspectRatio, Qt.FastTransformation)
+    elif (pq == "half" or half or (pq == "auto" and playing and frame.width() > 960)) and frame.width() > 640:
+        frame = frame.scaled(frame.width() // 2, frame.height() // 2, Qt.IgnoreAspectRatio, Qt.FastTransformation)
+    if max(frame.width(), frame.height()) > lim * 1.15:
+        mode = Qt.FastTransformation if pq == "quarter" else Qt.SmoothTransformation
+        frame = frame.scaled(lim, lim, Qt.KeepAspectRatio, mode)
+    return frame
+
+
+def main_sig(c, playing):
+    """What the main-track clip's look depends on (to know whether a frame coloured on a worker still fits)."""
+    if c is None:
+        return None
+    from . import sequence as _Q
+    return (id(c), repr(sorted((c.get("adj") or {}).items())), bool(c.get("enh")),
+            repr([(e.get("id"), e.get("fx"), e.get("amt"), e.get("enabled")) for e in (c.get("fx") or [])]),
+            repr(_Q.crop_of(c)), bool(_Q.reframe_of(c)), _Q.rot_of(c), bool(c.get("fh")), bool(playing))
+
+
+def main_process(frame, c, src_t, playing):
+    """tf (crop / reframe / turn / mirror) -> clip effects -> colour of the main-track picture: what _adjusted does
+    after shrinking, as a pure function for the worker threads."""
+    if frame is None or frame.isNull() or c is None:
+        return frame
+    frame = tf_image(frame, c, None, src_t)
+    if c.get("fx"):
+        from . import fx as FX
+        frame = FX.clip_frame_image(frame, c["fx"], float(src_t or 0.0), max_h=360 if playing else 540)
+    from . import motion as M
+    if M.adj_active(c):
+        frame = M.adjust_image(frame, c)
+    return frame
 
 
 def tf_image(img, c, cache=None, src_t=None):

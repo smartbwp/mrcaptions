@@ -11,7 +11,7 @@ import traceback
 
 from PySide6.QtCore import QFileSystemWatcher, QObject, QPointF, QRectF, Qt, QTimer, QUrl, Signal, QSize
 from PySide6.QtGui import QAction, QColor, QFont, QIcon, QImage, QPainter, QPen, QPixmap, QKeySequence, QShortcut, QDesktopServices
-from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer, QVideoSink
+from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer, QVideoFrame, QVideoSink
 from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QCheckBox, QColorDialog, QComboBox,
                                QDialog, QDoubleSpinBox, QFileDialog, QFormLayout, QFrame, QGridLayout,
                                QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem,
@@ -10854,10 +10854,16 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
                     return
                 self._last_frame_mono = now
             PLAYBACK_OPT.record_frame(target_fps=target_fps, dropped=False)
+            bgrm = self.view.bgrm is not None or (0 <= getattr(self, "cur_i", -1) < len(self.clips) and
+                                                  self.clips[self.cur_i].get("bgrm"))
+            fp = self._fp()
+            if fp.enabled and not bgrm:
+                # convert, shrink and colour on a worker thread: the UI thread only hands the frame over
+                fp.submit("main", self._main_job(QVideoFrame(frame)))
+                return
             img = frame.toImage()
             self.view.set_frame(img)
-            if self.view.bgrm is not None or (0 <= getattr(self, "cur_i", -1) < len(self.clips) and
-                                              self.clips[self.cur_i].get("bgrm")):
+            if bgrm:
                 self._bgrm_frame(img)
         else:
             PLAYBACK_OPT.record_frame(target_fps=target_fps, dropped=True)
@@ -10975,7 +10981,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
 
         def _same_url(pl_obj):
             cur = pl_obj["player"].source().toLocalFile()
-            tgt = pl_obj.get("src") or ""
+            tgt = pl_obj.get("play") or pl_obj.get("src") or ""
             return bool(cur and tgt and os.path.normcase(os.path.abspath(cur)) == os.path.normcase(os.path.abspath(tgt)))
 
         def _finish_pending(pl_obj):
@@ -11000,14 +11006,18 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
             pl = pool.get(k)
             if pl is None:
                 pl = {"player": QMediaPlayer(self), "audio": QAudioOutput(self), "sink": QVideoSink(self),
-                      "src": None, "clip_id": None, "img": None, "live_img": False,
-                      "pending": None, "pending_at": 0.0}
+                      "src": None, "play": None, "clip_id": None, "img": None, "live_img": False,
+                      "pending": None, "pending_at": 0.0, "proc": None, "clip": None, "want_h": 720}
                 pl["player"].setAudioOutput(pl["audio"])
                 pl["player"].setVideoSink(pl["sink"])
 
-                def frame(fr, pl=pl):
+                def frame(fr, pl=pl, k=k):
                     if fr.isValid():
                         if not _same_url(pl):
+                            return
+                        fp = self._fp()
+                        if fp.enabled and pl.get("clip") is not None:
+                            fp.submit(("vt", k), self._vt_job(QVideoFrame(fr), pl))
                             return
                         first = (pl["img"] is None) or (not pl.get("live_img"))
                         pl["img"] = fr.toImage()
@@ -11025,6 +11035,8 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
                 pl["player"].mediaStatusChanged.connect(status)
                 pool[k] = pl
             mp = pl["player"]
+            pl["clip"] = a
+            pl["want_h"] = self._layer_px(a, t)
             sp = Q.speed(a) * getattr(self, "_preview_speed", 1.0)
             want = a["in"] + max(0.0, (t - a["start"])) * Q.speed(a)
             pl["audio"].setVolume(min(1.0, a["vol"]) * self._tvol(Q.track_key(a)))
@@ -11033,12 +11045,15 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
             if pl["src"] != a["src"]:
                 poster = self._first_pic(a, want, wait=False)
                 pl["src"] = a["src"]
+                from .media_proxy import PROXY_ENGINE
+                pl["play"] = PROXY_ENGINE.proxy_for(a["src"])  # the light edit copy when it is ready (same timing)
                 pl["clip_id"] = id(a)
                 pl["img"] = poster if (poster is not None and not poster.isNull()) else None
+                pl["proc"] = None
                 pl["live_img"] = False
                 pl["pending"] = want
                 pl["pending_at"] = _tm.monotonic()
-                mp.setSource(QUrl.fromLocalFile(a["src"]))
+                mp.setSource(QUrl.fromLocalFile(pl["play"]))
             elif pl["pending"] is not None:
                 pl["pending"] = want
                 if not pl.get("live_img") and (pl["img"] is None or pl["img"].isNull()):
@@ -11076,6 +11091,9 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
                             and not (b.get("info") or {}).get("image")), None)
                 if nxt is not None:
                     self._first_pic(nxt, nxt.get("in", 0.0), wait=False)
+                    if nxt.get("trans"):  # its transition starts from this clip's last picture: grab it now
+                        self._last_pic(a, wait=False)
+                        self._clip_frame_at(nxt, nxt.get("in", 0.0), wait=False)
         for k, pl in pool.items():
             if k not in used and pl["player"].playbackState() == QMediaPlayer.PlayingState:
                 pl["player"].pause()
@@ -11095,15 +11113,28 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
         for a in Q.vt_at(self.aclips, t):
             if self._tflag(Q.track_key(a), "hide"):
                 continue
+            pl_a = (pool.get(int(a["vt"])) or {}) if not a["info"].get("image") else {}
             if a["info"].get("image"):
                 im = stills.get(a["src"])
             else:
-                im = (pool.get(int(a["vt"])) or {}).get("img")
+                im = pl_a.get("img")
                 if im is None or im.isNull():
                     im = self._first_pic(a, a["in"] + max(0.0, t - a["start"]) * Q.speed(a), wait=False)
             tr_id = a.get("trans")
             tr_d = Q.trans_len(a) if tr_id else 0.0
             tr_loc = max(0.0, t - float(a["start"]))
+            pre = pl_a.get("proc")
+            done = False
+            if pre is not None and pre[1] is not None and not pre[1].isNull() and not (tr_id and tr_loc < tr_d) \
+                    and pre[0] == self._layer_sig(a):
+                im, done = pre[1], True  # crop, colour and effects already done on a worker thread
+            elif im is not None and not im.isNull():
+                from .preview_pipeline import scaled_for_view
+                sm = self.__dict__.setdefault("_vt_small", {})
+                wh = self._layer_px(a, t)
+                if sm.get(id(a), (None,))[0] != (im.cacheKey(), wh):
+                    sm[id(a)] = ((im.cacheKey(), wh), scaled_for_view(im, wh, smooth=not self._playing))
+                im = sm[id(a)][1]
             if (im is None or im.isNull()) and tr_id and tr_loc < tr_d:
                 im = self._clip_frame_at(a, a["in"] + tr_loc * Q.speed(a), wait=True)
             if im is not None and not im.isNull():
@@ -11128,16 +11159,16 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
                         TR.paint(qp, QRectF(0, 0, im.width(), im.height()), None, im, tr_id, prog, cfg=a)
                         qp.end()
                     im = out_im
-                if Q.crop_of(a) or Q.reframe_of(a):  # the layer's own crop box / reframe
+                if not done and (Q.crop_of(a) or Q.reframe_of(a)):  # the layer's own crop box / reframe
                     from .widgets import tf_image
                     im = tf_image(im, a, self.__dict__.setdefault("_vt_tf", {}).setdefault(id(a), {}),
                                   a["in"] + (t - a["start"]))
-                if M.adj_active(a):
+                if not done and M.adj_active(a):
                     key = (im.cacheKey(), repr(sorted((a.get("adj") or {}).items())))
                     if cache.get(id(a), (None,))[0] != key:
                         cache[id(a)] = (key, M.adjust_image(im, a))
                     im = cache[id(a)][1]
-                if a.get("fx"):
+                if not done and a.get("fx"):
                     from . import fx as FX
                     fxc = self.__dict__.setdefault("_vt_fx", {})
                     fxsig = (im.cacheKey(), repr([(e.get("id"), e.get("fx"), e.get("amt"), e.get("enabled")) for e in a["fx"]]))
@@ -11157,6 +11188,161 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
                     st_d["mask"] = a.get("mask")
                 out.append((im, st_d))
         return out
+
+    # ------------------------------------------------------------------ off-UI-thread frames (preview_pipeline)
+    def _fp(self):
+        fp = self.__dict__.get("_fpipe")
+        if fp is None:
+            from .preview_pipeline import FramePipeline
+            fp = self._fpipe = FramePipeline(self)
+            fp.ready.connect(self._on_fp_ready)
+        return fp
+
+    @staticmethod
+    def _layer_sig(a):
+        """What a video-track clip's picture depends on besides the frame: crop / reframe, colour, effects."""
+        return (id(a), repr(sorted((a.get("adj") or {}).items())), bool(a.get("enh")),
+                repr([(e.get("id"), e.get("fx"), e.get("amt"), e.get("enabled")) for e in (a.get("fx") or [])]),
+                repr(Q.crop_of(a)), bool(Q.reframe_of(a)))
+
+    def _layer_px(self, a, t):
+        """How many rows of the clip's picture the player really shows (its size on screen): frames are shrunk
+        to that before colour / effects, so a small picture-in-picture costs a fraction of a full frame."""
+        from . import motion as M
+        info = a.get("info") or {}
+        iw, ih = float(info.get("width") or 1920), float(info.get("height") or 1080)
+        if Q.rot_of(a) in (90, 270, -90):
+            iw, ih = ih, iw
+        cr = Q.crop_of(a)
+        if Q.reframe_of(a):
+            cr = cr or (0.0, 0.0, 0.5, 1.0)
+        if cr:
+            iw, ih = iw * max(0.05, cr[2]), ih * max(0.05, cr[3])
+        tr = self.view.target_rect()
+        try:
+            st = M.state(a, max(0.0, t - a["start"]), Q.dur(a))
+            s = abs(float(st.get("s", 1.0)))
+            if a.get("zoom"):
+                s *= Q.zoom_at(a, t - a["start"])
+        except Exception:
+            s = 1.0
+        fill = (a.get("fit") or self.view.fit) == "fill"
+        kk = (max if fill else min)(tr.width() / max(1.0, iw), tr.height() / max(1.0, ih))
+        dpr = 1.0 if self._playing else self.view.devicePixelRatioF()
+        rows = ih * kk * max(0.05, s) * dpr * 1.1
+        if cr:
+            rows /= max(0.05, cr[3])  # the crop is cut from the full picture
+        top = 720 if self._playing else 2160
+        return int(max(144, min(top, (int(rows) + 15) // 16 * 16)))
+
+    def _vt_job(self, fr, pl):
+        """Worker job for one frame of a video track: convert, shrink to its size on screen, then crop / colour /
+        effects (a snapshot of the clip's settings, so later edits on the UI thread can't race with it)."""
+        a = pl["clip"]
+        snap = dict(a)
+        snap["adj"] = dict(a.get("adj") or {})
+        snap["fx"] = [dict(e) for e in (a.get("fx") or []) if isinstance(e, dict)]
+        sig = self._layer_sig(a)
+        want_h, playing, play = pl.get("want_h") or 720, self._playing, pl.get("play")
+        a_in, sp = float(a.get("in", 0.0)), max(1e-3, Q.speed(a))
+        tr_d = Q.trans_len(a) if a.get("trans") else 0.0
+
+        box = [fr]  # the decoder frame is let go right after the conversion
+
+        def job():
+            from .preview_pipeline import scaled_for_view
+            from . import motion as M
+            f = box.pop() if box else None
+            if f is None:
+                return None
+            img = f.toImage()
+            st_us = f.startTime()
+            del f
+            if img.isNull():
+                return None
+            img = scaled_for_view(img, want_h, smooth=not playing)
+            src_t = st_us / 1e6 if st_us >= 0 else a_in
+            loc = max(0.0, (src_t - a_in) / sp)
+            proc = None
+            if loc >= tr_d:  # during its transition the UI thread mixes it with the clip before
+                proc = img
+                if Q.crop_of(snap) or Q.reframe_of(snap):
+                    from .widgets import tf_image
+                    proc = tf_image(proc, snap, None, src_t)
+                if M.adj_active(snap):
+                    proc = M.adjust_image(proc, snap)
+                if snap.get("fx"):
+                    from . import fx as FX
+                    proc = FX.clip_frame_image(proc, snap["fx"], loc, max_h=360 if playing else 540)
+            return {"raw": img, "proc": proc, "sig": sig, "play": play}
+        return job
+
+    def _main_job(self, fr):
+        """Worker job for one frame of the main track: convert, shrink like the player does, then the clip's crop /
+        effects / colour (VideoView._adjusted then uses it as it is)."""
+        from .widgets import base_scale, main_process, main_sig
+        c = self.clips[self.cur_i] if 0 <= self.cur_i < len(self.clips) else None
+        snap = None
+        if c is not None:
+            snap = dict(c)
+            snap["adj"] = dict(c.get("adj") or {})
+            snap["fx"] = [dict(e) for e in (c.get("fx") or []) if isinstance(e, dict)]
+        has_fx = bool(getattr(self.view, "fx_items", None))
+        params = self.view.base_params(has_fx)
+        playing, src = self._playing, self.player_src
+        sig = main_sig(c, playing)
+        # only the plain path is done on the worker: transitions and timeline effects keep the UI-thread path
+        do_proc = c is not None and not has_fx
+
+        box = [fr]  # the decoder frame is let go right after the conversion
+
+        def job():
+            f = box.pop() if box else None
+            if f is None:
+                return None
+            img = f.toImage()
+            st_us = f.startTime()
+            del f
+            if img.isNull():
+                return None
+            img = base_scale(img, params)
+            pre = None
+            if do_proc:
+                src_t = st_us / 1e6 if st_us >= 0 else float(snap.get("in", 0.0))
+                pre = (img.cacheKey(), sig, main_process(img, snap, src_t, playing))
+            return {"raw": img, "pre": pre, "src": src}
+        return job
+
+    def _on_fp_ready(self, key):
+        fp = self.__dict__.get("_fpipe")
+        r = fp.result(key) if fp is not None else None
+        if r is None:
+            return
+        res = r[1]
+        if key == "main":
+            if res.get("src") != self.player_src or res.get("done"):
+                return
+            res["done"] = True
+            self.view._pre_adj = res.get("pre")
+            self.view.set_frame(res["raw"])
+            return
+        pl = self.__dict__.get("_vt_players", {}).get(key[1])
+        if pl is None or res.get("play") != pl.get("play") or res.get("done"):
+            return
+        res["done"] = True
+        pl["img"] = res["raw"]
+        pl["proc"] = (res["sig"], res["proc"]) if res.get("proc") is not None else None
+        pl["live_img"] = True
+        if not self.__dict__.get("_fp_flush_due"):
+            self._fp_flush_due = True
+            QTimer.singleShot(0, self._fp_flush)
+
+    def _fp_flush(self):
+        """New layer pictures from the workers: one refresh of the player for all of them."""
+        self._fp_flush_due = False
+        if hasattr(self, "view"):
+            self.view.vlayers = self._vt_layers(self._t)
+            self.view.update()
 
     def _vlayer_pick(self, n):
         """A click on a layer in the player selects it (its handles and its Details)."""
@@ -12772,8 +12958,13 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
             pl["player"].stop()
             pl["player"].setSource(QUrl())
             pl["src"] = None
+            pl["play"] = None
             pl["img"] = None
+            pl["proc"] = None
             pl["pending"] = None
+        if self.__dict__.get("_fpipe") is not None:
+            self._fpipe.forget()
+        self.view._pre_adj = None
         for pl, _o in getattr(self, "_sfx_players", {}).values():
             pl.stop()
             pl.setSource(QUrl())

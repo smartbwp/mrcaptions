@@ -969,6 +969,15 @@ def build_graph(clips, aclips, W, H, fps, bg="#000000", first_input=0, fast=Fals
                 sc = "scale=%d:%d%s" % (w0, h0, flags)
             af = M.adj_filter(a)
             z = zoom_expr(a, fps)
+            d_a = dur(a)
+            place = None
+            if not multi and (M.is_moving(a) or (a.get("tf") or {}).get("o", 1.0) < 0.999 or (a.get("anim") or {})):
+                place = M.static_place(a, d_a, W, H, fps, w0, h0)
+                if place is not None and fit_mode != "fill" and not z and not a.get("fx"):
+                    # scale once, straight to the size it is shown at (colour then runs on the small picture;
+                    # its maths is per pixel / relative to the frame, so the look is the same)
+                    sc = "scale=%d:%d%s" % (place[3], place[4], flags)
+                    place = ([f for f in place[0] if not f.startswith("scale=")],) + place[1:]
             chain = [src_tf(a).rstrip(",")] if src_tf(a) else []
             chain += ["fps=%.3f" % fps, sc, "setsar=1"]
             if z:
@@ -980,8 +989,10 @@ def build_graph(clips, aclips, W, H, fps, bg="#000000", first_input=0, fast=Fals
                 from . import fx as FX
                 chain.extend(FX.clip_ffmpeg_filters(a.get("fx")))
             chain.append("format=yuva420p")
-            d_a = dur(a)
-            if M.is_moving(a) or (a.get("tf") or {}).get("o", 1.0) < 0.999 or (a.get("anim") or {}):
+            if place is not None:
+                chain += place[0]
+                pos = "%d:%d" % (place[1], place[2])
+            elif M.is_moving(a) or (a.get("tf") or {}).get("o", 1.0) < 0.999 or (a.get("anim") or {}):
                 chain += M.layer_filters(a, d_a, W, H, fps, w0, h0)
                 pos = "0:0"
                 w_cur, h_cur = W, H
