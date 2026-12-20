@@ -4796,6 +4796,14 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
                                           self.vlog.setText("%d%%  %s" % (f * 100, s[:90]))))
 
         def job():
+            # a full drive gets a clear message (which drive, how much space) instead of "[Errno 28] ..."
+            import tempfile
+            from . import diskspace as DS
+            need = DS.voice_bytes(text, mp3=is_fish)
+            return DS.run_guarded(_make_voice, [(path, need), (tempfile.gettempdir(), need)],
+                                  partials=(path, path + ".clone.wav"), job="voice")
+
+        def _make_voice():
             if is_fish:
                 from . import fish_audio
                 cprof = None
@@ -4836,10 +4844,14 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, QMainWindow):
 
     def _voice_failed(self, msg):
         self._voice_end()
+        from . import diskspace as DS
+        exc = getattr(getattr(self, "_vbr", None), "exc", None)
+        if exc and isinstance(exc[1], DS.DiskFullError):
+            QMessageBox.warning(self, "Not enough disk space", str(exc[1]))
         self.vlog.setText("✖ " + (tr("cancelled") if "cancelled" in msg else msg[:300]))
         try:
             from . import telemetry as _tel
-            _tel.capture_error("voice", msg)
+            _tel.capture_error("voice", msg, exc=exc)
         except Exception:
             pass
 
@@ -14425,9 +14437,12 @@ class ExportDialog(QDialog):
         pname = self.preset.currentData() or "Custom"
         c_pref = self.codec.currentData() or "auto"
         fit = w.fit if ((w.info or {}).get("has_video") and w.ratio != "original") else "fit"
+        check_sp = not getattr(self, "_skip_space_check", False)  # "Export anyway" skips the free-space check once
+        self._skip_space_check = False
         run_bg(lambda: export_edit(clips, aclips, caps, st, out, W, H, fps, bg=bg, encoder=enc, quality=q, fast=fast,
                                    on_progress=lambda f, m="": br.progress.emit(f, m), cancel=self.cancel,
-                                   fit=fit, overlays=overlays, compress=small_lvl, fx=fxl, preset_name=pname, codec=c_pref), br)
+                                   fit=fit, overlays=overlays, compress=small_lvl, fx=fxl, preset_name=pname, codec=c_pref,
+                                   check_space=check_sp), br)
         try:
             from . import telemetry as _tel
             _tel.capture("export_started", {"width": W, "height": H, "fps": float(fps or 30), "encoder": str(enc), "clips": len(clips), "aclips": len(aclips), "caps": len(caps)})
@@ -14567,11 +14582,26 @@ class ExportDialog(QDialog):
         else:
             self.prog.stop_anim("error")
             self.msg.setText("✖ " + (m or "Export failed")[-400:])
+            exc = getattr(getattr(self, "_br", None), "exc", None)
             try:
                 from . import telemetry as _tel
-                _tel.capture_error("export", m, exc=getattr(getattr(self, "_br", None), "exc", None))
+                _tel.capture_error("export", m, exc=exc)
             except Exception:
                 pass
+            from . import diskspace as DS
+            if exc and isinstance(exc[1], DS.DiskFullError) and self.isVisible():
+                self._disk_full_box(exc[1])
+
+    def _disk_full_box(self, err):
+        """Not enough space: say which drive and how much. Before the export starts the size is only an
+        estimate, so the user may still try ("Export anyway")."""
+        box = QMessageBox(QMessageBox.Warning, "Not enough disk space", str(err), QMessageBox.NoButton, self)
+        again = box.addButton("Export anyway", QMessageBox.AcceptRole) if err.precheck else None
+        box.addButton("OK" if again is None else "Cancel", QMessageBox.RejectRole)
+        box.exec()
+        if again is not None and box.clickedButton() is again:
+            self._skip_space_check = True
+            self.start()
 
     def _on_preset_changed(self, *_):
         from . import export_profiles as EP
