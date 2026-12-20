@@ -16,7 +16,7 @@ import wave
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from acs import sequence as Q, voicefx as VF  # noqa: E402
+from acs import autotune as AT, sequence as Q, voicefx as VF  # noqa: E402
 from acs.paths import tool  # noqa: E402
 
 FF = tool("ffmpeg")
@@ -91,6 +91,22 @@ def synth_sentence(dur=4.0):
         out[k:k + seg] = y
     out = out / np.max(np.abs(out)) * 0.5
     return out * np.minimum(1, np.minimum(t / 0.05, (dur - t) / 0.05))
+
+
+def synth_notes(freqs, each=0.5, vib=0.012):
+    """A sung line: one vowel, a note per `each` seconds (with vibrato), so a key can be heard in it."""
+    t = np.arange(int(len(freqs) * each * SR)) / SR
+    f = np.repeat(freqs, int(each * SR))[:len(t)] * (1 + vib * np.sin(2 * np.pi * 5.5 * t))
+    ph = np.cumsum(f) / SR
+    y = np.diff((ph % 1.0) ** 2 * (1 - (ph % 1.0)) * 6.75, prepend=0.0)
+    for fm, bw in zip(FORMANTS, (90, 110, 160)):
+        y = resonator(y, fm, bw, SR) * (1 - np.exp(-np.pi * bw / SR))
+    return (y / np.max(np.abs(y)) * 0.5).astype(np.float32)
+
+
+def cents_off(f):
+    m = 69 + 12 * np.log2(f / 440.0)
+    return np.abs(m - np.round(m)) * 100
 
 
 def pitch(x, sr):
@@ -215,6 +231,49 @@ def main():
     check(abs(e["pitch"] - (-2.5 + 1.5)) < 1e-6 and VF.norm(VF.preset("deeper", "happy"))["pitch"] == -2.5,
           "a feeling adds to the mode's pitch without changing the slider")
     check(not VF.is_off(VF.preset("off", "calm")), "original voice + a feeling is still a change")
+
+    # auto-tune
+    t_ = np.arange(int(4.0 * SR)) / SR
+    fg = np.interp(t_, [0, 2, 4], [118, 134, 121]) * (1 + 0.012 * np.sin(2 * np.pi * 5.5 * t_))
+    ph = np.cumsum(fg) / SR
+    gl = np.diff((ph % 1.0) ** 2 * (1 - (ph % 1.0)) * 6.75, prepend=0.0)
+    for fm, bw in zip(FORMANTS, (90, 110, 160)):
+        gl = resonator(gl, fm, bw, SR) * (1 - np.exp(-np.pi * bw / SR))
+    gl = (gl / np.max(np.abs(gl)) * 0.5).astype(np.float32)
+    g2 = np.stack([gl, gl], 1)
+    f_in = AT.track(gl)
+    check(np.median(np.abs(f_in[f_in > 0] / np.interp(np.arange(len(f_in))[f_in > 0] * AT.HOP / SR, t_, fg) - 1)) < 0.01,
+          "auto-tune pitch tracker follows the voice")
+    share = {}
+    for pk in ("natural", "medium", "hard"):
+        o = np.zeros_like(g2)
+        AT.tune(g2, o, pk, "auto", "chromatic")
+        f_o = AT.track(o.mean(1))
+        share[pk] = float(np.mean(cents_off(f_o[f_o > 0]) < 15))
+        g1, g2_ = formants(o.mean(1), SR)
+        lv = 20 * np.log10(np.sqrt(np.mean(o ** 2)) / np.sqrt(np.mean(g2 ** 2)))
+        check(o.shape == g2.shape and abs(lv) < 1.5 and abs(np.log(np.sqrt(g1 / f1 * g2_ / f2))) < 0.04,
+              "auto-tune %s: length, level (%+.1f dB) and voice shape kept, %.0f%% of it on a note"
+              % (pk, lv, 100 * share[pk]))
+    base = float(np.mean(cents_off(f_in[f_in > 0]) < 15))
+    check(share["hard"] > 0.9 and base < share["natural"] < share["medium"] < share["hard"],
+          "auto-tune strength: input %.0f%% < natural < medium < hard %.0f%% on a note" % (100 * base, 100 * share["hard"]))
+    # key: an A minor tune is found, and a note outside C major lands on a C major note
+    am = [220.0, 246.9, 261.6, 293.7, 329.6, 349.2, 392.0, 440.0, 329.6, 261.6, 220.0, 329.6, 220.0, 261.6]
+    k = AT.detect_key(AT.track(synth_notes(np.array(am) * 2 ** (0.3 / 12))))
+    check(AT.key_name(k[0], k[1]) in ("A minor", "C major"), "key found from the voice: %s" % AT.key_name(k[0], k[1]))
+    fs_ = synth_notes(np.array([369.99 * 2 ** (0.2 / 12)] * 4), vib=0.003)  # F#4, a little sharp
+    o = np.zeros((len(fs_), 2), dtype=np.float32)
+    AT.tune(np.stack([fs_, fs_], 1), o, "hard", "C", "major")
+    f_o = AT.track(o.mean(1))
+    nt = int(np.round(np.median(69 + 12 * np.log2(f_o[f_o > 0] / 440.0)))) % 12
+    check(AT.NOTES[nt] in ("F", "G"), "C major: F# goes to %s" % AT.NOTES[nt])
+    inf = {}
+    out = os.path.join(tmp, "tuned.wav")
+    VF.render(ss, out, 0.0, 4.0, VF.norm({"mode": "deeper", "tune": "medium"}), FF, info=inf)
+    y, sr = read_wav(out)
+    check(abs(len(y) / sr - 4.0) < 0.002 and inf.get("key"), "voice mode + auto-tune render (key %s)" % inf.get("key"))
+    check(not VF.is_off(VF.norm({"mode": "off", "tune": "natural"})), "auto-tune alone is a change")
 
     # pitch alone keeps the formants (the voice keeps its human shape)
     p = VF.norm({"mode": "custom", "pitch": 4})

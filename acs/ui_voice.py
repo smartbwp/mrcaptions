@@ -9,6 +9,7 @@ import os
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import QComboBox, QGridLayout, QHBoxLayout, QLabel, QProgressBar, QPushButton, QSlider
 
+from . import autotune as AT
 from . import voicefx as VF
 from .i18n import tr
 
@@ -75,6 +76,24 @@ class VoiceFxMixin:
         r = 2 + len(V_ROWS)
         g.addWidget(QLabel(_t("vfx_effect", "Effect")), r, 0)
         g.addWidget(self.vf_effect, r, 1, 1, 2)
+        # auto-tune: one pick, key found from the voice unless chosen
+        self.vf_tune = QComboBox()
+        for k, nm, _rt, _am in AT.PRESETS:
+            self.vf_tune.addItem(_t("vfx_t_" + k, nm), k)
+        self.vf_key = QComboBox()
+        self.vf_key.addItem(_t("vfx_key_auto", "Auto (from the voice)"), "auto")
+        for nt in AT.NOTES:
+            self.vf_key.addItem(nt, nt)
+        self.vf_scale = QComboBox()
+        for k in ("major", "minor", "chromatic"):
+            self.vf_scale.addItem(_t("vfx_sc_" + k, k.capitalize()), k)
+        g.addWidget(QLabel(_t("vfx_tune", "Auto-tune")), r + 1, 0)
+        g.addWidget(self.vf_tune, r + 1, 1, 1, 2)
+        g.addWidget(QLabel(_t("vfx_key", "Key")), r + 2, 0)
+        h_ = QHBoxLayout()
+        h_.addWidget(self.vf_key, 1)
+        h_.addWidget(self.vf_scale, 1)
+        g.addLayout(h_, r + 2, 1, 1, 2)
         g.setColumnStretch(1, 1)
         v.addLayout(g)
         self.vf_all = QPushButton(_t("vfx_all", "Use on all voice clips"))
@@ -104,6 +123,8 @@ class VoiceFxMixin:
         self.vf_mode.currentIndexChanged.connect(self._vf_mode_changed)
         self.vf_emotion.currentIndexChanged.connect(lambda _i: self._vf_changed())
         self.vf_effect.currentIndexChanged.connect(lambda _i: self._vf_changed())
+        for cb in (self.vf_tune, self.vf_key, self.vf_scale):
+            cb.currentIndexChanged.connect(lambda _i: self._vf_tune_ui() or self._vf_changed())
         self.vf_all.clicked.connect(self._vf_apply_all)
         self.vf_reset.clicked.connect(self._vf_remove_sel)
         self._vf_box = box
@@ -118,6 +139,10 @@ class VoiceFxMixin:
             self.vf_mode.setCurrentIndex(max(0, self.vf_mode.findData(p["mode"])))
             self.vf_emotion.setCurrentIndex(max(0, self.vf_emotion.findData(p["emotion"])))
             self.vf_effect.setCurrentIndex(max(0, self.vf_effect.findData(p["effect"])))
+            self.vf_tune.setCurrentIndex(max(0, self.vf_tune.findData(p["tune"])))
+            self.vf_key.setCurrentIndex(max(0, self.vf_key.findData(p["tune_key"])))
+            self.vf_scale.setCurrentIndex(max(0, self.vf_scale.findData(p["tune_scale"])))
+            self._vf_tune_ui()
             for k, _lab, _lo, _hi, steps, _suf in V_ROWS:
                 self.vf_sl[k].setValue(int(round(p[k] * steps)))
             self._vf_labels()
@@ -126,10 +151,16 @@ class VoiceFxMixin:
 
     def _vf_read(self):
         p = {"mode": self.vf_mode.currentData(), "emotion": self.vf_emotion.currentData(),
-             "effect": self.vf_effect.currentData()}
+             "effect": self.vf_effect.currentData(), "tune": self.vf_tune.currentData(),
+             "tune_key": self.vf_key.currentData(), "tune_scale": self.vf_scale.currentData()}
         for k, _lab, _lo, _hi, steps, _suf in V_ROWS:
             p[k] = self.vf_sl[k].value() / float(steps)
         return VF.norm(p)
+
+    def _vf_tune_ui(self):
+        on = self.vf_tune.currentData() != "off"
+        self.vf_key.setEnabled(on)
+        self.vf_scale.setEnabled(on)
 
     def _vf_labels(self):
         for k, _lab, _lo, _hi, steps, suf in V_ROWS:
@@ -170,6 +201,7 @@ class VoiceFxMixin:
         p = VF.preset(self.vf_mode.currentData(), cur["emotion"])
         if p["mode"] == "custom":  # keep what the sliders show
             p = dict(cur, mode="custom")
+        p.update({k: cur[k] for k in ("tune", "tune_key", "tune_scale")})  # auto-tune stays as picked
         self._vf_fill(p)
         self._vf_changed()
 
@@ -264,10 +296,11 @@ class VoiceFxMixin:
             from . import media
             out = []
             for n, (aid, p, (src, start, length, f)) in enumerate(work):
+                inf = {}
                 if not os.path.exists(f):
                     VF.render(src, f, start, length, p, ff,
-                              on_progress=lambda x, n=n: br.progress.emit((n + x) / len(work)), nowin=NOWIN)
-                out.append((aid, p, src, start, length, f, media.probe(f)))
+                              on_progress=lambda x, n=n: br.progress.emit((n + x) / len(work)), nowin=NOWIN, info=inf)
+                out.append((aid, dict(p, tune_found=inf.get("key", "")), src, start, length, f, media.probe(f)))
             return out
 
         import threading
@@ -283,8 +316,11 @@ class VoiceFxMixin:
         self._vf_job = None
         self._vf_pending = set()
         self.vf_prog.hide()
-        n = 0
+        n, keys = 0, set()
         for aid, p, src, start, length, f, info in res:
+            k_ = p.pop("tune_found", "")
+            if k_:
+                keys.add(k_)
             a = next((x for x in self.aclips if x.get("id") == aid), None)
             if a is None:
                 continue
@@ -295,7 +331,10 @@ class VoiceFxMixin:
             n += 1
         if n:
             self._seq_changed(keep_player=True)
-        self.vf_msg.setText("✔ " + _t("vfx_done", "Voice changed") + (" (%d)" % n if n > 1 else ""))
+        msg = "✔ " + _t("vfx_done", "Voice changed") + (" (%d)" % n if n > 1 else "")
+        if keys:
+            msg += "  ·  " + _t("vfx_key", "Key") + ": " + ", ".join(sorted(keys))
+        self.vf_msg.setText(msg)
         again, self._vf_again = self._vf_again, False
         if again:
             self._vf_run(again)

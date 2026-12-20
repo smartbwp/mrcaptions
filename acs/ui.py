@@ -2251,6 +2251,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
         run_bg(job, br)
 
     def _cleaned(self, res):
+        from . import voicefx as VF
         redo = []
         for aid, f in res:
             for a in self.aclips:
@@ -2260,9 +2261,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
                     a["clean"] = True
                     a["info"] = media.probe(f)
                     if vp:
-                        redo.append((aid, {k: vp.get(k) for k in ("mode", "emotion", "pitch", "formant", "bass",
-                                                                    "treble", "presence", "energy", "effect",
-                                                                    "clarity")}))
+                        redo.append((aid, VF.norm(vp)))
         self._seq_changed(keep_player=True)
         if redo:
             self._vf_run(redo)

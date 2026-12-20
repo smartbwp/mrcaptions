@@ -23,6 +23,8 @@ import threading
 
 import numpy as np
 
+from . import autotune as AT
+
 SR = 48000
 
 # key: (English name, pitch semitones, formant %, bass dB, treble dB, effect)
@@ -76,7 +78,8 @@ def preset(mode, feeling="none"):
         if k == mode:
             em = emotion(feeling)
             return {"mode": k, "pitch": p, "formant": f, "bass": b, "treble": t, "effect": e, "clarity": "smooth",
-                    "emotion": em[0], "presence": em[5], "energy": em[6]}
+                    "emotion": em[0], "presence": em[5], "energy": em[6],
+                    "tune": "off", "tune_key": "auto", "tune_scale": "major"}
     return preset("off", feeling)
 
 
@@ -101,6 +104,9 @@ def norm(p):
         out[k] = round(max(lo, min(hi, v)), 2)
     out["effect"] = p.get("effect") if p.get("effect") in EFFECTS else base["effect"]
     out["clarity"] = p.get("clarity") if p.get("clarity") in ("smooth", "crisp") else "smooth"
+    out["tune"] = p.get("tune") if p.get("tune") in AT.PRESET_KEYS else "off"
+    out["tune_key"] = p.get("tune_key") if p.get("tune_key") in ["auto"] + AT.NOTES else "auto"
+    out["tune_scale"] = p.get("tune_scale") if p.get("tune_scale") in AT.SCALES else "major"
     return out
 
 
@@ -118,7 +124,7 @@ def effective(p):
 def is_off(p):
     e = effective(p)
     return (abs(e["pitch"]) < 0.05 and abs(e["formant"]) < 0.25 and abs(e["bass"]) < 0.05 and abs(e["treble"]) < 0.05
-            and abs(e["presence"]) < 0.05 and abs(e["energy"]) < 0.02 and e["effect"] == "none")
+            and abs(e["presence"]) < 0.05 and abs(e["energy"]) < 0.02 and e["effect"] == "none" and e["tune"] == "off")
 
 
 # ---------------------------------------------------------------- FFmpeg
@@ -380,10 +386,11 @@ def _ff(cmd, nowin, on_progress=None, length=1.0):
         raise RuntimeError((b"".join(err)).decode("utf-8", "replace")[-500:] or "FFmpeg failed")
 
 
-def render(src, out, start, length, p, ffmpeg, on_progress=None, nowin=0):
+def render(src, out, start, length, p, ffmpeg, on_progress=None, nowin=0, info=None):
     """Write the changed voice of src[start : start+length] to out (48 kHz stereo wav, exactly `length` long).
     1) FFmpeg: the original part as raw float; 2) FFmpeg: new pitch (Rubber Band); 3) numpy: formants back in
-    place / moved by the formant setting; 4) FFmpeg: tone, effect, limiter -> wav."""
+    place / moved by the formant setting; 4) numpy: auto-tune (last, so the notes land in key);
+    5) FFmpeg: tone, effect, limiter -> wav. info (a dict) gets "key": the auto-tune key used."""
     p = effective(p)
     rb = has_rubberband(ffmpeg)
     length = max(0.05, float(length))
@@ -391,7 +398,8 @@ def render(src, out, start, length, p, ffmpeg, on_progress=None, nowin=0):
     os.makedirs(os.path.dirname(os.path.abspath(out)) or ".", exist_ok=True)
     tmp = tempfile.mkdtemp(prefix="vfx_", dir=os.path.dirname(os.path.abspath(out)))
     fix = needs_formant_fix(p)
-    w_all = [0.15, 0.3 if fix else 0.0, 0.4 if fix else 0.0, 0.15]  # share of the progress bar per step
+    tun = p["tune"] != "off"
+    w_all = [0.15, 0.3 if fix else 0.0, 0.4 if fix else 0.0, 0.2 if tun else 0.0, 0.15]  # progress share per step
 
     def prog(stage):
         def f(x):
@@ -424,10 +432,20 @@ def render(src, out, start, length, p, ffmpeg, on_progress=None, nowin=0):
             z.flush()
             del z, x2, y2, xm
             cur = zf
+        if tun:
+            src2 = np.memmap(cur, dtype=np.float32, mode="r").reshape(-1, 2)[:n]
+            tf = os.path.join(tmp, "t.f32")
+            tz = np.memmap(tf, dtype=np.float32, mode="w+", shape=(len(src2), 2))
+            used = AT.tune(src2, tz, p["tune"], p["tune_key"], p["tune_scale"], prog(3))
+            tz.flush()
+            del tz, src2
+            cur = tf
+            if info is not None:
+                info["key"] = used
         part = out + ".part.wav"
         tone = _tone_filters(p) or ["alimiter=limit=0.99:attack=1:level=0"]
         _ff([ffmpeg] + raw + ["-i", cur, "-af", ",".join(tone + trim), "-ar", str(SR), "-ac", "2",
-                              "-c:a", "pcm_s16le", part], nowin, prog(3), length)
+                              "-c:a", "pcm_s16le", part], nowin, prog(4), length)
         os.replace(part, out)
     finally:
         import shutil
