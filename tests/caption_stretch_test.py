@@ -5,7 +5,8 @@ Checks that the stretch reaches every place a caption is drawn:
    matches, left-aligned captions keep their left edge, and a bigger Size keeps the same line breaks (no column
    of single words). Changed Size / stretch is drawn this way in Fast export too. (Needs PySide6.)
 3. Player: with Uniform scale off a corner drag stretches width and height apart. (Needs PySide6.)
-4. Details panel: the checkbox shows / hides the two sliders and saves the options. (Needs PySide6.)
+4. Details panel, classic and Standard layout: the checkbox shows / hides the two rows (name, slider, number box)
+   and saves the options. (Needs PySide6.)
 
 usage: QT_QPA_PLATFORM=offscreen python tests/caption_stretch_test.py
 Without PySide6 only part 1 runs (Qt is stubbed)."""
@@ -235,44 +236,75 @@ def test_corner_drag():
 
 # 4 ---------------------------------------------------------------- Details panel
 def test_panel():
+    # both layouts: the Standard layout (acs/ui_simple.py, what the app opens with) moves the Style tab's rows
+    # into sections, and Uniform scale must still show / hide Scale Width and Height there
+    for standard in (False, True):
+        _panel(standard)
+
+
+def _panel(standard):
     from PySide6.QtWidgets import QApplication
     import acs.ui as U
+    tag = "standard layout: " if standard else "classic layout: "
     saved = []
     with mock.patch.object(U, "save_settings", lambda s: saved.append(dict(s.get("opts") or {}))), \
             mock.patch.object(U.MainWindow, "autosave", lambda *a, **k: None):
         try:
             w = U.MainWindow({})  # fresh settings; nothing is saved to the real ones
+            if standard:
+                from acs import ui_simple
+                ui_simple.apply(w)
         except Exception as e:  # the window needs more than this machine has: report, don't hide it
-            check("main window opens", False, repr(e))
+            check(tag + "main window opens", False, repr(e))
             return
         w.show()
+        tabs = w.details_tabs
+        for i in range(tabs.count()):
+            if tabs.widget(i).isAncestorOf(w.uni_in):
+                tabs.setCurrentIndex(i)
         QApplication.processEvents()
+
+        def seen(x):
+            return x.isVisibleTo(tabs)
+
+        def rows_shown():
+            out = [seen(w._sx_lbl), seen(w.sx_in), seen(w._sy_lbl), seen(w.sy_in)]
+            if standard:  # the number boxes beside the sliders
+                out += [seen(w._style_value_boxes["sx_in"]), seen(w._style_value_boxes["sy_in"])]
+            return out
         w.reset_style()
-        check("starts with Uniform scale on, width/height hidden",
-              w.uni_in.isChecked() and w.sx_in.isHidden() and w.sy_in.isHidden())
+        QApplication.processEvents()
+        check(tag + "starts with Uniform scale on, width/height rows hidden",
+              w.uni_in.isChecked() and seen(w.uni_in) and not any(rows_shown()), rows_shown())
         w.uni_in.setChecked(False)
-        check("off: Scale Width / Scale Height shown", not w.sx_in.isHidden() and not w.sy_in.isHidden())
+        check(tag + "off: Scale Width / Scale Height shown with their names", all(rows_shown()), rows_shown())
         w.sx_in.setValue(150)
         w.sy_in.setValue(80)
         st = w.style()
-        check("off: style gets the stretch", (st["scale_x"], st["scale_y"]) == (1.5, 0.8), (st["scale_x"], st["scale_y"]))
-        check("off: saved in the options", saved and saved[-1].get("uniform") is False
-              and saved[-1].get("scale_x") == 1.5 and saved[-1].get("scale_y") == 0.8, saved[-1:] )
-        check("player knows: corners stretch", w.view.cap_uniform is False and w.view.cap_stretch == (1.5, 0.8),
+        check(tag + "off: style gets the stretch", (st["scale_x"], st["scale_y"]) == (1.5, 0.8),
+              (st["scale_x"], st["scale_y"]))
+        check(tag + "off: saved in the options", saved and saved[-1].get("uniform") is False
+              and saved[-1].get("scale_x") == 1.5 and saved[-1].get("scale_y") == 0.8, saved[-1:])
+        check(tag + "player knows: corners stretch", w.view.cap_uniform is False and w.view.cap_stretch == (1.5, 0.8),
               (w.view.cap_uniform, w.view.cap_stretch))
+        if standard:
+            w._style_value_boxes["sx_in"].setValue(175)
+            check(tag + "typing in the number box sets the width", w.style()["scale_x"] == 1.75, w.style()["scale_x"])
         w._caption_stretched(1.2, 1.4)
-        check("corner drag moves the sliders", (w.sx_in.value(), w.sy_in.value()) == (120, 140),
+        check(tag + "corner drag moves the sliders", (w.sx_in.value(), w.sy_in.value()) == (120, 140),
               (w.sx_in.value(), w.sy_in.value()))
         w._sync_style_panel()  # e.g. project reopened
-        check("reopen keeps it off with its values", not w.uni_in.isChecked() and w.sx_in.value() == 120)
+        check(tag + "reopen keeps it off with its values", not w.uni_in.isChecked() and w.sx_in.value() == 120
+              and all(rows_shown()))
         w.uni_in.setChecked(True)
         st = w.style()
-        check("on again: normal shape, sliders hidden", (st["scale_x"], st["scale_y"]) == (1.0, 1.0)
-              and w.sx_in.isHidden() and "uniform" not in w.opts, (st["scale_x"], st["scale_y"]))
+        check(tag + "on again: normal shape, rows hidden", (st["scale_x"], st["scale_y"]) == (1.0, 1.0)
+              and not any(rows_shown()) and "uniform" not in w.opts, (st["scale_x"], st["scale_y"], rows_shown()))
         w.uni_in.setChecked(False)
         w.sx_in.setValue(200)
         w.reset_style()
-        check("Reset turns Uniform scale back on", w.uni_in.isChecked() and "scale_x" not in w.opts)
+        check(tag + "Reset turns Uniform scale back on", w.uni_in.isChecked() and "scale_x" not in w.opts
+              and not any(rows_shown()))
         w._exiting_app = True
         w.close()
 

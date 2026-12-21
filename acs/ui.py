@@ -5554,8 +5554,10 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
             sl_.setValue(100)
             sl_.valueChanged.connect(lambda x, k_=k_: self.set_opt(k_, x / 100.0))
             sl_.valueChanged.connect(lambda x, sl_=sl_: sl_.setToolTip("%d%%" % x))
-        sv.addRow("Scale Width", self.sx_in)
-        sv.addRow("Scale Height", self.sy_in)
+        self._sx_lbl = QLabel("Scale Width")
+        self._sy_lbl = QLabel("Scale Height")
+        sv.addRow(self._sx_lbl, self.sx_in)
+        sv.addRow(self._sy_lbl, self.sy_in)
         self._style_form = sv
         self._show_stretch_rows(False)
         self.pos_in = QComboBox()
@@ -8002,11 +8004,24 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
         return (float(self.opts.get("scale_x", 1.0) or 1.0), float(self.opts.get("scale_y", 1.0) or 1.0))
 
     def _show_stretch_rows(self, on):
-        for w_ in (self.sx_in, self.sy_in):
+        """Show / hide Scale Width and Scale Height. The Standard layout (ui_simple) moves them out of the form
+        into a section, each slider inside a row with its number box: hide that whole row and its label then."""
+        form = getattr(self, "_style_form", None)
+        for lbl_, sl_ in ((self._sx_lbl, self.sx_in), (self._sy_lbl, self.sy_in)):
+            box = sl_.parentWidget()
+            if box is not None and box.objectName() == "sliderRow":
+                sl_.setVisible(True)
+                box.setVisible(on)
+                lbl_.setVisible(on)
+                continue
             try:
-                self._style_form.setRowVisible(w_, on)
-            except Exception:  # Qt < 6.4: hide the slider itself
-                w_.setVisible(on)
+                if form is not None and form.indexOf(sl_) >= 0:
+                    form.setRowVisible(sl_, on)
+                    continue
+            except Exception:  # Qt < 6.4, or the form is gone
+                pass
+            sl_.setVisible(on)
+            lbl_.setVisible(on)
 
     def _uniform_toggled(self, on):
         if getattr(self, "_syncing", False):
