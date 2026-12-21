@@ -1,9 +1,12 @@
 """Fish Audio Cloud TTS & Zero-Shot Voice Cloning (https://api.fish.audio/v1/tts).
 Zero extra pip dependencies: uses urllib + a minimal built-in msgpack encoder for zero-shot voice cloning."""
+import http.client
 import json
 import os
+import random
 import re
 import shutil
+import socket
 import struct
 import subprocess
 import tempfile
@@ -53,6 +56,125 @@ STYLES = [
 CLONE_DIR = os.path.join(USERDATA, "fish_clones")
 OUT = os.path.join(ROOT, "voice")
 _POPULAR_CACHE = {"ts": 0.0, "items": []}
+
+# A voice-over part that fails on Fish Audio's side (server error, timeout, dropped connection) is tried again
+# with a growing wait: 1 try + 3 retries, about 2 s, 4 s and 8 s apart. Errors that a retry cannot fix
+# (bad key, no credit, a request Fish Audio rejects) fail at once.
+TTS_URL = "https://api.fish.audio/v1/tts"
+REQUEST_TIMEOUT = 60  # seconds for one voice-over part
+RETRY_ATTEMPTS = 4
+RETRY_BASE_DELAY = 2.0
+RETRY_MAX_DELAY = 20.0
+_RETRY_STATUS = {408, 425, 429}  # plus every 5xx
+
+
+class FishAudioError(RuntimeError):
+    """A Fish Audio request that failed. kind: server, timeout, network, rate_limit, empty, auth, credit,
+    request or error. retryable says whether trying the same request again may work."""
+
+    def __init__(self, message, kind="error", status=None, retryable=False, retry_after=None, detail=""):
+        super().__init__(message)
+        self.kind = kind
+        self.status = status
+        self.retryable = retryable
+        self.retry_after = retry_after
+        self.detail = detail
+        self.attempts = 1
+
+
+def _is_timeout(e):
+    if isinstance(e, (socket.timeout, TimeoutError)):
+        return True
+    reason = getattr(e, "reason", None)
+    return isinstance(reason, (socket.timeout, TimeoutError)) or "timed out" in str(e).lower()
+
+
+def _retry_after(headers):
+    try:
+        v = float((headers or {}).get("Retry-After") or 0)
+        return v if v > 0 else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _http_error(e):
+    code = int(getattr(e, "code", 0) or 0)
+    detail = ""
+    try:
+        detail = e.read().decode("utf-8", "replace").strip()[:260]
+    except Exception:
+        pass
+    raw = f"Fish Audio API error ({code}): {detail or e.reason}"
+    if code in _RETRY_STATUS or 500 <= code < 600:
+        kind = "rate_limit" if code == 429 else ("timeout" if code == 408 else "server")
+        return FishAudioError(raw, kind, code, True, _retry_after(getattr(e, "headers", None)), detail)
+    kind = {401: "auth", 403: "auth", 402: "credit"}.get(code, "request")
+    return FishAudioError(raw, kind, code, False, None, detail)
+
+
+def _backoff(attempt, retry_after=None):
+    """Seconds to wait before try number attempt + 1."""
+    if retry_after:
+        return min(float(retry_after), RETRY_MAX_DELAY)
+    d = RETRY_BASE_DELAY * (2 ** (attempt - 1))
+    return min(RETRY_MAX_DELAY, d * random.uniform(0.8, 1.2))
+
+
+def _wait(seconds, cancel=None):
+    """Sleep, but wake at once on Cancel. Returns True when cancelled."""
+    if seconds <= 0:
+        return bool(cancel is not None and cancel.is_set())
+    if cancel is not None and hasattr(cancel, "wait"):
+        return bool(cancel.wait(seconds))
+    time.sleep(seconds)
+    return False
+
+
+def _with_retry(call, attempts=None, cancel=None, on_retry=None):
+    """Run call(); on a FishAudioError that may pass on a second try, wait and try again."""
+    attempts = max(1, int(attempts or RETRY_ATTEMPTS))
+    for n in range(1, attempts + 1):
+        try:
+            return call()
+        except FishAudioError as e:
+            e.attempts = n
+            if not e.retryable or n >= attempts:
+                raise
+            delay = _backoff(n, e.retry_after)
+            if on_retry:
+                on_retry(n, attempts, delay, e)
+            if _wait(delay, cancel):
+                raise RuntimeError("cancelled")
+
+
+_WHY = {
+    "timeout": "Fish Audio did not answer in time",
+    "server": "Fish Audio's server had a problem",
+    "rate_limit": "Fish Audio is too busy right now",
+    "network": "MrCaptions could not reach Fish Audio",
+    "empty": "Fish Audio sent back no audio",
+}
+
+
+def user_message(e, part=None, total=None):
+    """A plain message for the voice-over panel: what went wrong, whose side it is on, and what to do."""
+    tries = getattr(e, "attempts", 1) or 1
+    code = f" (error {e.status})" if getattr(e, "status", None) else ""
+    where = f" on part {part} of {total}" if total and total > 1 and part else ""
+    kind = getattr(e, "kind", "error")
+    if kind in _WHY:
+        head = f"{_WHY[kind]}{code}{where}, even after {tries} tries." if tries > 1 else f"{_WHY[kind]}{code}{where}."
+        if kind == "network":
+            tail = " Please check your internet connection and try again."
+        else:
+            tail = " This is a problem on Fish Audio's side, not in your script. Please try again in a few minutes."
+        return head + tail
+    if kind == "credit":
+        return f"Fish Audio says there is no credit left for voice-overs{code}. Trying again will not help until credit is added."
+    if kind == "auth":
+        return f"Fish Audio did not accept the API key{code}. Trying again will not help."
+    detail = getattr(e, "detail", "") or str(e)
+    return f"Fish Audio could not make this voice-over{code}{where}: {detail[:200]}"
 
 
 def _mp_pack(obj):
@@ -262,22 +384,22 @@ def _request_chunk(chunk_text, api_key, model, reference_id=None, ref_bytes=None
         headers["Content-Type"] = "application/json"
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
 
-    req = urllib.request.Request("https://api.fish.audio/v1/tts", data=body, headers=headers, method="POST")
+    req = urllib.request.Request(TTS_URL, data=body, headers=headers, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=60) as resp:
+        with urllib.request.urlopen(req, timeout=REQUEST_TIMEOUT) as resp:
             data = resp.read()
-            if not data or len(data) < 256:
-                raise RuntimeError("Fish Audio returned empty audio.")
-            return data
     except urllib.error.HTTPError as e:
-        detail = ""
-        try:
-            detail = e.read().decode("utf-8", "replace")[:260]
-        except Exception:
-            pass
-        raise RuntimeError(f"Fish Audio API error ({e.code}): {detail or e.reason}")
+        raise _http_error(e)
     except Exception as e:
-        raise RuntimeError(f"Fish Audio request failed: {e}")
+        # timeouts, refused or dropped connections, a reply cut off half-way: all worth another try
+        if _is_timeout(e):
+            raise FishAudioError(f"Fish Audio request failed: {e}", "timeout", None, True, detail=str(e))
+        if isinstance(e, (urllib.error.URLError, ConnectionError, http.client.HTTPException, OSError)):
+            raise FishAudioError(f"Fish Audio request failed: {e}", "network", None, True, detail=str(e))
+        raise FishAudioError(f"Fish Audio request failed: {e}", "error", None, False, detail=str(e))
+    if not data or len(data) < 256:
+        raise FishAudioError("Fish Audio returned empty audio.", "empty", None, True)
+    return data
 
 
 def synthesize_to_file(text, out_path, api_key=None, model="s3-pro-free", reference_id=None,
@@ -313,12 +435,26 @@ def synthesize_to_file(text, out_path, api_key=None, model="s3-pro-free", refere
                 raise RuntimeError("cancelled")
             if on_progress:
                 on_progress(i / float(total), f"Fish Audio {i + 1}/{total}: {ch[:60]}")
-            mp3_data = _request_chunk(
-                ch, key, model, reference_id=reference_id,
-                ref_bytes=ref_bytes, ref_text=ref_text,
-                style=style, temperature=temperature, top_p=top_p,
-                speed=speed, volume_db=volume_db,
-            )
+            def _retrying(n, attempts, delay, err, i=i):
+                if on_progress:
+                    on_progress(i / float(total),
+                                f"{_WHY.get(err.kind, 'Fish Audio failed')}, trying again in {delay:.0f}s "
+                                f"(try {n + 1} of {attempts}, part {i + 1}/{total})")
+            try:
+                mp3_data = _with_retry(
+                    lambda ch=ch: _request_chunk(
+                        ch, key, model, reference_id=reference_id,
+                        ref_bytes=ref_bytes, ref_text=ref_text,
+                        style=style, temperature=temperature, top_p=top_p,
+                        speed=speed, volume_db=volume_db,
+                    ),
+                    cancel=cancel, on_retry=_retrying,
+                )
+            except FishAudioError as e:
+                out = FishAudioError(user_message(e, i + 1, total), e.kind, e.status, e.retryable,
+                                     e.retry_after, e.detail or str(e))
+                out.attempts = e.attempts
+                raise out from e
             part_p = os.path.join(work, f"part_{i:04d}.mp3")
             with open(part_p, "wb") as fh:
                 fh.write(mp3_data)
