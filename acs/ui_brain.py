@@ -240,7 +240,8 @@ class BrainPanel(QWidget):
         v.addLayout(fh)
         self.f_list = QListWidget()
         self.f_list.setWordWrap(True)  # long lines ("Nothing found ...") wrap instead of being cut
-        self.f_list.setMaximumHeight(150)
+        self.f_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.f_list.setMaximumHeight(230)
         self.f_list.hide()
         v.addWidget(self.f_list)
 
@@ -553,23 +554,35 @@ class BrainPanel(QWidget):
                                                                                   ", ".join(FD.other_words(q))))
             return
         for r in res[:30]:
+            # two lines: the name and where it is from, then its licence and the Add button (fits a narrow panel)
             row = QWidget()
-            h = QHBoxLayout(row)
-            h.setContentsMargins(6, 2, 6, 2)
-            src = {"mine": "My PC", "builtin": "Built-in"}.get(r.get("source", ""), (r.get("source") or "").capitalize())
+            rv = QVBoxLayout(row)
+            rv.setContentsMargins(6, 3, 6, 3)
+            rv.setSpacing(2)
+            src = {"mine": "My PC", "builtin": "Built-in", "openverse_audio": "Openverse",
+                   "commons_audio": "Wikimedia"}.get(r.get("source", ""), (r.get("source") or "").capitalize())
             name = QLabel("%s  \u00b7  %s" % (r.get("name") or r.get("title") or "result", src))
             name.setStyleSheet("color:%s;font-size:11.5px;" % TEXT)
+            name.setWordWrap(True)
             lic = QLabel(r.get("licence", ""))
-            lic.setStyleSheet("color:%s;font-size:10.5px;" % (AMBER if "Credit" in r.get("licence", "") else GREEN))
+            lic.setWordWrap(True)
+            lic.setStyleSheet("color:%s;font-size:10.5px;" % (
+                AMBER if ("credit" in r.get("licence", "").lower() or "check" in r.get("licence", "").lower())
+                else GREEN))
             add = QPushButton("Add to video")
             add.setObjectName("brainGo")
             add.clicked.connect(lambda _c=False, it=r, k=kind: self._add_found(it, k))
-            h.addWidget(name, 1)
-            h.addWidget(lic)
+            h = QHBoxLayout()
+            h.setContentsMargins(0, 0, 0, 0)
+            h.addWidget(lic, 1)
             h.addWidget(add)
+            rv.addWidget(name)
+            rv.addLayout(h)
+            from PySide6.QtCore import QSize
             from PySide6.QtWidgets import QListWidgetItem
             item = QListWidgetItem()
-            item.setSizeHint(row.sizeHint())
+            row.setFixedWidth(max(160, self.f_list.viewport().width() - 4))
+            item.setSizeHint(QSize(0, row.sizeHint().height() + 2))
             self.f_list.addItem(item)
             self.f_list.setItemWidget(item, row)
         if errs:
@@ -577,7 +590,7 @@ class BrainPanel(QWidget):
         ideas = FD.ideas(getattr(self.win, "caps", []) or [])
         if kind == "sound" and ideas:
             t, en, line = ideas[0]
-            self.f_list.addItem("Brain tip: at %s you say \u201c%s\u201d. A %s sound fits there." % (
+            self.f_list.addItem("Tip: at %s the video says \u201c%s\u201d. A %s sound fits there." % (
                 AN._fmt(t), line[:40], en))
 
     def _add_found(self, item, kind):

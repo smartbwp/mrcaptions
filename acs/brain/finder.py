@@ -159,7 +159,7 @@ def search_commons_audio(q, timeout=12, limit=8, get=None):
         raise RuntimeError("Wikimedia answered %s" % r.status_code)
     js = r.json() or {}
     if js.get("error"):  # e.g. "Search is currently too busy" comes back as 200 with an error
-        raise RuntimeError("Wikimedia: %s" % str((js["error"] or {}).get("info") or "error")[:80])
+        raise RuntimeError(str((js["error"] or {}).get("info") or "error")[:80])
     out = []
     pages = sorted((js.get("query") or {}).get("pages", {}).values(), key=lambda p: p.get("index", 0))
     for pg in pages:
