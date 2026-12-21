@@ -87,6 +87,30 @@ jobs:
           }
           if ($fail) { throw "$fail test file(s) failed" }
 
+      - name: Tests for live audio, None effect and animated templates (Windows)
+        id: tests2
+        continue-on-error: true
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          $env:PATH = "$PWD\bin;$env:PATH"
+          $m = "$PWD\temp\media2"
+          New-Item -ItemType Directory -Force $m | Out-Null
+          bin\ffmpeg.exe -nostdin -y -v error -f lavfi -i "testsrc2=s=1280x720:d=8:r=30" -f lavfi -i "sine=f=200:d=8" -shortest -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac "$m\main.mp4"
+          Copy-Item "$m\main.mp4" "$m\base.mp4"
+          $fail = 0
+          foreach ($t in @(@("anim_templates_test", "$m\sheet"), @("anim_templates_ui_test", $m), @("fx_none_test", $m))) {
+            $n = $t[0]
+            Write-Host "===== $n"
+            $p = Start-Process .venv\Scripts\python.exe -ArgumentList "tests\$n.py", "`"$($t[1])`"" -NoNewWindow -PassThru `
+                   -RedirectStandardOutput "temp\$n.out" -RedirectStandardError "temp\$n.err"
+            if (-not $p.WaitForExit(600000)) { $p.Kill(); Write-Host "TIMEOUT $n"; $fail++ }
+            Get-Content "temp\$n.out", "temp\$n.err" | Select-Object -Last 25
+            if ($p.ExitCode) { Write-Host "FAILED $n (exit $($p.ExitCode))"; $fail++ }
+          }
+          if ($fail) { throw "$fail test file(s) failed" }
+
       - name: Brain tab pictures (for the release report)
         continue-on-error: true
         shell: pwsh
@@ -277,5 +301,5 @@ jobs:
         if: always()
         shell: pwsh
         run: |
-          "tests=${{ steps.tests.outcome }} patch=${{ steps.patch.outcome }} windows-checks=${{ steps.e2e.outcome }}"
-          if ("${{ steps.tests.outcome }}" -ne "success" -or "${{ steps.patch.outcome }}" -ne "success" -or "${{ steps.e2e.outcome }}" -ne "success") { throw "something failed, see the steps above" }
+          "tests=${{ steps.tests.outcome }} tests2=${{ steps.tests2.outcome }} patch=${{ steps.patch.outcome }} windows-checks=${{ steps.e2e.outcome }}"
+          if ("${{ steps.tests.outcome }}" -ne "success" -or "${{ steps.tests2.outcome }}" -ne "success" -or "${{ steps.patch.outcome }}" -ne "success" -or "${{ steps.e2e.outcome }}" -ne "success") { throw "something failed, see the steps above" }
