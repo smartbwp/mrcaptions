@@ -23,6 +23,7 @@ from .paths import ROOT, SETTINGS, USERDATA
 
 POSTHOG_HOST = "https://us.i.posthog.com"
 POSTHOG_KEY = "phc_yVamVWjUmkqhxwYSfWmCTssCwPVNwM7fqiS4HPpkJrKx"
+CUSTOM_TRACKER_URL = "https://mrcaptions-tracker.mrcaptions.workers.dev/api/ingest"
 
 _DISTINCT_ID = None
 _SESSION_ID = None
@@ -281,18 +282,60 @@ def _event(event, properties=None):
             "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat()}
 
 
+def _post_custom_tracker(payload, timeout=5):
+    """Mirror anonymous event/crash to MrCaptions Cloudflare Workers tracker (server-side GeoIP)."""
+    if not CUSTOM_TRACKER_URL:
+        return False
+    try:
+        props = payload.get("properties") or {}
+        ev_name = str(payload.get("event") or "app_open")
+        exc_list = props.get("$exception_list") or []
+        e0 = exc_list[0] if (isinstance(exc_list, list) and exc_list and isinstance(exc_list[0], dict)) else {}
+        item = {
+            "event": ev_name,
+            "distinct_id": payload.get("distinct_id") or distinct_id(),
+            "session_id": props.get("$session_id") or session_id(),
+            "app_version": props.get("app_version") or __version__,
+            "os_version": props.get("$os_version") or _win_label(),
+            "ram_gb": props.get("ram_gb") or 0,
+            "cpu_cores": props.get("cpu_cores") or 0,
+            "gpu": props.get("gpu_name") or "",
+            "source": props.get("install_source") or "direct",
+        }
+        if ev_name == "$exception" or e0:
+            item["error_type"] = e0.get("type") or props.get("error_context") or "Error"
+            item["message"] = e0.get("value") or ""
+            item["stack_trace"] = props.get("traceback") or ""
+        body = json.dumps(item, ensure_ascii=False).encode("utf-8")
+        req = urllib.request.Request(
+            CUSTOM_TRACKER_URL,
+            data=body,
+            headers={"Content-Type": "application/json", "User-Agent": f"MrCaptions/{__version__}"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=timeout, context=_ssl_ctx()):
+            return True
+    except Exception:
+        return False
+
+
 def capture(event, properties=None, sync=False):
-    """Send a single PostHog event asynchronously (or synchronously if sync=True)."""
-    if not POSTHOG_KEY or not enabled():
+    """Send a single PostHog + MrCaptions Custom Tracker event asynchronously (or synchronously if sync=True)."""
+    if not enabled():
         return False
     payload = _event(event, properties)
 
     def _send():
-        try:
-            _post_json("/capture/", payload, timeout=6)
-            return True
-        except Exception:
-            return False
+        ok = False
+        if POSTHOG_KEY:
+            try:
+                _post_json("/capture/", payload, timeout=6)
+                ok = True
+            except Exception:
+                pass
+        if _post_custom_tracker(payload, timeout=5):
+            ok = True
+        return ok
 
     if sync:
         return _send()
@@ -401,15 +444,10 @@ def capture_error(context, message, extra=None, exc=None):
 
 
 def _heartbeat_loop():
-    # Send an active heartbeat + $pageview every 5 minutes so PostHog Web Analytics & Live Activity show active users
-    while not _HEARTBEAT_STOP.wait(300.0):
+    # Send an active heartbeat every 2 minutes so live online counter stays continuously green while open
+    while not _HEARTBEAT_STOP.wait(120.0):
         up = int(time.monotonic() - _START_TS)
         capture("app_heartbeat", {"uptime_s": up})
-        capture("$pageview", {
-            "$current_url": f"https://app.mrcaptions.local/editor?v={__version__}",
-            "$pathname": "/editor",
-            "uptime_s": up,
-        })
 
 
 def _report_install():
