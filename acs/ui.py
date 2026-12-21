@@ -10994,6 +10994,27 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
             elif not play and self.player.playbackState() == QMediaPlayer.PlayingState:
                 self.player.pause()
 
+    def _main_proxy_check(self):
+        """While a long main-track clip plays: once its light edit copy is ready, the player moves to it (checked
+        about once a second), so it stops decoding the full-size file. Before, that happened only at the next
+        clip or seek."""
+        import time as _tm
+        now = _tm.monotonic()
+        if now - getattr(self, "_px_check_at", 0.0) < 1.0:
+            return
+        self._px_check_at = now
+        c = self.clips[self.cur_i]
+        if (c.get("info") or {}).get("image") or not c.get("src"):
+            return
+        from .media_proxy import PROXY_ENGINE
+        px = PROXY_ENGINE.proxy_for(c["src"])
+        if px != self.player_src:
+            pos = self.player.position() / 1000.0
+            if c["in"] - 0.05 <= pos <= c["out"]:
+                self.player_src = px  # the last picture stays on screen until the edit copy's first frame
+                self._pending = (pos, True)
+                self.player.setSource(QUrl.fromLocalFile(px))
+
     def _apply_volume(self):
         if 0 <= self.cur_i < len(self.clips):
             c = self.clips[self.cur_i]
@@ -11081,10 +11102,19 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
             pl["audio"].setVolume(min(1.0, a["vol"]) * self._tvol(Q.track_key(a)))
             if abs(mp.playbackRate() - sp) > 1e-3:
                 mp.setPlaybackRate(sp)
-            if pl["src"] != a["src"]:
+            from .media_proxy import PROXY_ENGINE
+            px_now = PROXY_ENGINE.proxy_for(a["src"]) if pl["src"] == a["src"] and pl["pending"] is None else None
+            if px_now is not None and px_now != pl["play"]:
+                # its light edit copy became ready while the clip was already loaded: switch to it once (same
+                # timing), so the player stops decoding the full-size file; the last picture stays on screen
+                pl["play"] = px_now
+                pl["pending"] = want
+                pl["pending_at"] = _tm.monotonic()
+                pl["proc"] = None
+                mp.setSource(QUrl.fromLocalFile(px_now))
+            elif pl["src"] != a["src"]:
                 poster = self._first_pic(a, want, wait=False)
                 pl["src"] = a["src"]
-                from .media_proxy import PROXY_ENGINE
                 pl["play"] = PROXY_ENGINE.proxy_for(a["src"])  # the light edit copy when it is ready (same timing)
                 pl["clip_id"] = id(a)
                 pl["img"] = poster if (poster is not None and not poster.isNull()) else None
@@ -11919,6 +11949,8 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
                     self._gap = None
                     self._go(gi, gst, True)
         if t is None:
+            if self._playing and 0 <= self.cur_i < len(self.clips) and self._pending is None and not self.tl.scrub:
+                self._main_proxy_check()
             if self._playing and 0 <= self.cur_i < len(self.clips) and self._pending is None and not self.tl.scrub \
                     and not Q.is_dark(self.clips[self.cur_i]):
                 if self.player.playbackState() != QMediaPlayer.PlayingState and                         self.player.mediaStatus() in (QMediaPlayer.LoadedMedia, QMediaPlayer.BufferedMedia):
