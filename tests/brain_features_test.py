@@ -248,6 +248,21 @@ for _ in range(20):
 check("own choices win over time", st.confidence("broll") < 0.25, st.confidence("broll"))
 check("nothing sent with sharing off", SH.report("broll", "kept", {}) is False)
 
+# ---------------------------------------------------------------- brain chat
+from acs.brain import chat as CH  # noqa: E402
+a = CH.local_answer("darwaze ki awaz dhoondo")
+check("chat: sound ask handled on the PC", a and a["intent"] == "find_sound" and a["english"] == "door knock", a)
+a = CH.local_answer("B-roll laga do", {"caps": river})
+check("chat: B-roll ask uses the video topic", a["intent"] == "broll" and "river" in a["say"], a)
+check("chat: Urdu silence ask", CH.local_answer("خاموشی کاٹ دو")["intent"] == "silence")
+check("chat: other questions go to the AI", CH.local_answer("is video ka title kya rakhun?") is None)
+st = store("chat")
+for _ in range(3):
+    st.note_habit("speed", 1.2)
+    st.record("silence", "kept")
+note = CH.context_note(st, {"caps": river})
+check("chat: AI gets topic and habits", "river" in note and "speed=1.2" in note and "silence" in note, note)
+
 # ---------------------------------------------------------------- whole brain on a project
 br = AN.default_brain(store("all"))
 pj = {"clips": [{"id": "a", "src": "v.mp4", "in": 0.0, "out": 60.0}], "audio": [], "caps": rt + hcaps[:0]}
