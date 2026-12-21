@@ -647,7 +647,7 @@ class AIEditorPanel(QWidget):
         # Input box + Send/Stop/Retry
         self.inp = QPlainTextEdit()
         self.inp.setPlaceholderText("Ask the Brain in any language, like 'khamoshi kaat do' or 'darwaze ki awaz dhoondo'")
-        self.inp.setMaximumHeight(68)
+        self.inp.setMaximumHeight(56)
         act_row = QHBoxLayout()
         act_row.setSpacing(6)
         self.meta_lbl = QLabel("Tokens: 0 · Est cost: $0.00")

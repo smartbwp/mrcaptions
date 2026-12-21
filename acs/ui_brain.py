@@ -271,6 +271,7 @@ class BrainPanel(QWidget):
         self.f_list = QListWidget()
         self.f_list.setWordWrap(True)  # long lines ("Nothing found ...") wrap instead of being cut
         self.f_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.f_list.setResizeMode(QListWidget.Adjust)  # rows follow the list's width (Add button stays in view)
         self.f_list.addItem("Type what you need, in any language, and press Find.")
         fv.addWidget(self.f_list, 1)
         self.pages.addWidget(fp)
@@ -620,8 +621,8 @@ class BrainPanel(QWidget):
             lic = QLabel(r.get("licence", ""))
             lic.setWordWrap(True)
             lic.setStyleSheet("color:%s;font-size:10.5px;" % (
-                AMBER if any(k in r.get("licence", "").lower() for k in ("credit the maker", "credit needed", "check"))
-                else GREEN))  # amber only when the user has to do something (give credit, check the licence)
+                AMBER if (("credit the maker" in r.get("licence", "").lower()) or r.get("licence", "") == "Credit needed"
+                          or r.get("licence", "").startswith("Check")) else GREEN))  # amber only when the user has to do something (give credit, check the licence)
             add = QPushButton("Add to video")
             add.setObjectName("brainGo")
             add.clicked.connect(lambda _c=False, it=r, k=kind: self._add_found(it, k))
@@ -634,8 +635,7 @@ class BrainPanel(QWidget):
             from PySide6.QtCore import QSize
             from PySide6.QtWidgets import QListWidgetItem
             item = QListWidgetItem()
-            row.setFixedWidth(max(160, self.f_list.viewport().width() - 4))
-            item.setSizeHint(QSize(0, row.sizeHint().height() + 2))
+            item.setSizeHint(QSize(0, row.sizeHint().height() + 6))
             self.f_list.addItem(item)
             self.f_list.setItemWidget(item, row)
         if errs:

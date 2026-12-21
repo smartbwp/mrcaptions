@@ -5304,7 +5304,9 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
         hs_sh, vs_sh = (hsh, vsh) if ok else (LAYOUT_H, LAYOUT_V)
         mins = [max(150, hs.widget(i).minimumSizeHint().width(), hs.widget(i).minimumWidth()) for i in range(3)]
         hs.setSizes(layout_sizes(hs.width(), hs_sh, mins))
-        vmins = [max(160, vs.widget(i).minimumSizeHint().height() if i == 0 else 140) for i in range(2)]
+        # on a short screen the player keeps at least ~400 px (the timeline keeps at least 220 px)
+        top_min = min(400, max(160, vs.height() - 220))
+        vmins = [max(top_min, vs.widget(0).minimumSizeHint().height()), 140]
         vs.setSizes(layout_sizes(vs.height(), vs_sh, vmins))
         self._layout_ready = True
         self._fit_transport()

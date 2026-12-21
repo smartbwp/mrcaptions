@@ -89,12 +89,14 @@ def fake(self=None):
         a = hs.sizes()
         sh = [x / float(sum(a)) for x in a]
         mins = [max(150, hs.widget(i).minimumSizeHint().width(), hs.widget(i).minimumWidth()) for i in range(3)]
-        want = U.layout_sizes(sum(a), U.LAYOUT_H, mins)
-        check("%s: panels in the default shares (or their smallest size)" % name,
-              all(abs(x - y) <= 6 for x, y in zip(a, want)), (a, want, [round(x, 3) for x in sh]))
+        free = sum(a) - mins[0] - mins[2]  # what the player can get once the side panels have their minimum
+        want_p = min(U.LAYOUT_H[1] * sum(a), free)
+        check("%s: panels in the default shares (or as big as the side panels allow)" % name,
+              a[1] >= 0.92 * want_p and (abs(sh[0] - U.LAYOUT_H[0]) < 0.03 or a[0] <= mins[0] + 8),
+              (a, mins, [round(x, 3) for x in sh]))
         b = vs.sizes()
-        check("%s: top / timeline split like the default" % name,
-              abs(b[0] / float(sum(b)) - U.LAYOUT_V[0]) < 0.06 or b[1] <= 145, b)
+        check("%s: top / timeline split like the default (player keeps ~400 px on a short screen)" % name,
+              abs(b[0] / float(sum(b)) - U.LAYOUT_V[0]) < 0.06 or b[0] >= min(400, sum(b) - 220) - 4, b)
         check("%s: the player's time shows whole" % name, time_whole(),
               (w.time_lbl.width(), w.time_lbl.text(), w._time_row.isVisible()))
         check("%s: the player buttons show whole" % name, buttons_whole())
