@@ -422,9 +422,11 @@ def main():
                       (QPalette.ToolTipText, "#e6e6e6"), (QPalette.PlaceholderText, "#888888")):
         pal.setColor(role, QColor(col))
     app.setPalette(pal)
-    app.setStyleSheet(QSS + switch_qss())
     from .ui import MainWindow, load_settings, save_settings
     settings = load_settings()
+    from . import themes
+    theme_qss = themes.install(settings.get("ui_theme"))
+    app.setStyleSheet(themes.remap(QSS + switch_qss()) + theme_qss)
     holder = {}
 
     def build(state=None):
@@ -435,6 +437,8 @@ def main():
         f.setPixelSize(13)
         app.setFont(f)
         w = MainWindow(settings, state)
+        from . import ui_simple
+        ui_simple.apply(w)
 
         def switch(code):
             settings["ui_lang"] = code
