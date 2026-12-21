@@ -32,6 +32,9 @@ def can_use_fast_ass_captions(caps, st, ff_caps, fast):
         return False
     if st.get("hi_box") or st.get("skew") or float(st.get("fill_alpha", 1.0)) <= 0.01:
         return False
+    # Emoji templates and manually attached emojis require Qt draw_caption (pam_crop) for color + animation parity
+    if st.get("emoji") or any(c.get("emojis") for c in caps):
+        return False
     # libass only knows the entrance animations in assgen.anim_in; the moving ones (per-word entrances, exits, the
     # sliding highlight, looping motion) are drawn by the app so the video matches the preview
     if str(st.get("anim") or "none") not in ("none", "pop", "bounce", "zoom", "fade", "slide"):
@@ -39,9 +42,6 @@ def can_use_fast_ass_captions(caps, st, ff_caps, fast):
     if any(str(st.get(k) or "none") != "none" for k in ("word_in", "word_loop", "anim_out")):
         return False
     if st.get("hi_anim") == "glide":
-        return False
-    # Emoji templates and manually attached emojis require Qt draw_caption (pam_crop) for color + animation parity
-    if st.get("emoji") or any(c.get("emojis") for c in caps):
         return False
     from .captions import script_of, text_of
     font_ar = (st.get("font_ar") or "Jameel Noori Nastaleeq").lower()

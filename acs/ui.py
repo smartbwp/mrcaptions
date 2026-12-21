@@ -8090,11 +8090,12 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
     def reset_style(self):
         for k in (
             "scale", "pos", "y_off", "upper", "color", "hi", "ar_boost", "cx", "cy", "halign",
-            "font", "bold", "italic", "hi_anim", "hi_scale", "word_highlight", "word_in",
+            "font", "bold", "italic", "hi_anim", "hi_scale", "word_highlight",
             "letter_spacing", "word_spacing", "line_spacing", "max_words_line", "max_lines", "cap_width",
             "emoji_pos", "emoji_size", "emoji_anim", "emoji_exit", "emoji_loop",
         ):
             self.opts.pop(k, None)
+        self.opts.pop("word_in", None)  # Word Entrance (Style panel)
         self.settings["opts"] = self.opts
         save_settings(self.settings)
         self._sync_style_panel()
