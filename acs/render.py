@@ -222,6 +222,20 @@ def _emoji_anim_state(em_cfg: dict, st: dict, cap: dict, t: float, size: float):
     return dx, dy, sx, sy, rot, al
 
 
+STRETCH_MIN, STRETCH_MAX = 0.3, 3.0
+
+
+def stretch_of(st):
+    """(width, height) stretch of the caption: (1, 1) while Uniform scale is on."""
+    def one(k):
+        try:
+            v = float(st.get(k, 1.0) or 1.0)
+        except (TypeError, ValueError):
+            return 1.0
+        return max(STRETCH_MIN, min(STRETCH_MAX, v)) if math.isfinite(v) else 1.0
+    return one("scale_x"), one("scale_y")
+
+
 def draw_caption(p, st, cap, t, W, H):
     """Draw caption `cap` at time t on painter p, in a W x H video coordinate system.
     st = resolve(template, options)."""
@@ -288,8 +302,17 @@ def draw_caption(p, st, cap, t, W, H):
         return
     space = QFontMetricsF(make_font(st["font"], size, st["bold"], False)).horizontalAdvance(" ") * 0.9 * ws_mul
 
-    # wrap into lines (logical order), honoring max_words_line, max_lines & cap_width
-    maxw = W * max(0.35, min(0.96, float(st.get("cap_width", 0.88))))
+    # Uniform scale off: the caption is stretched on its own in width / height (CapCut "Scale Width / Height").
+    kx, ky = stretch_of(st)
+
+    # wrap into lines (logical order), honoring max_words_line, max_lines & cap_width.
+    # The user's Size and the width / height stretch scale the caption as a whole: the lines break where they
+    # break at 100 %, so a bigger caption never turns into a column of one word per line.
+    try:
+        user_k = max(0.1, float(st.get("user_scale", 1.0) or 1.0))
+    except (TypeError, ValueError):
+        user_k = 1.0
+    maxw = W * max(0.35, min(0.96, float(st.get("cap_width", 0.88)))) * user_k
     max_wpl = int(st.get("max_words_line", 0) or 0)
     max_lns = int(st.get("max_lines", 0) or 0)
     lines, cur, cw = [], [], 0.0
@@ -340,6 +363,11 @@ def draw_caption(p, st, cap, t, W, H):
         margin = W * 0.06
         left = margin if halign == "left" else (W - margin - block_w if halign == "right" else (W - block_w) / 2)
     cx = left + block_w / 2
+    # stretch pivot: the side the caption is aligned to (so it grows away from the margin), else its centre
+    if st.get("cx") is not None and st.get("cy") is not None:
+        ax = cx
+    else:
+        ax = left if halign == "left" else (left + block_w if halign == "right" else cx)
     inner = left + (pad * 1.4 if pad else 0)
     inner_w = block_w - (pad * 2.8 if pad else 0)
 
@@ -354,6 +382,10 @@ def draw_caption(p, st, cap, t, W, H):
     p.setRenderHint(QPainter.Antialiasing, True)
     p.setRenderHint(QPainter.TextAntialiasing, True)
     p.setOpacity(p.opacity() * alpha)
+    if kx != 1.0 or ky != 1.0:
+        p.translate(ax, anchor_y)
+        p.scale(kx, ky)
+        p.translate(-ax, -anchor_y)
     p.translate(cx, anchor_y + dy)
     p.scale(sx, sy)
     p.translate(-cx, -anchor_y)
@@ -409,6 +441,19 @@ def draw_caption(p, st, cap, t, W, H):
             x += tk["w"] + space
         y += asc + desc + gap
     p.restore()
+
+    if kx != 1.0 or ky != 1.0:  # from here on: where the stretched caption really sits
+        def _sx(x_):
+            return ax + (x_ - ax) * kx
+
+        def _sy(y_):
+            return anchor_y + (y_ - anchor_y) * ky
+        if active_word_rect is not None:
+            active_word_rect = QRectF(_sx(active_word_rect.left()), _sy(active_word_rect.top()),
+                                      active_word_rect.width() * kx, active_word_rect.height() * ky)
+        left, top = _sx(left), _sy(top)
+        block_w, block_h = block_w * kx, block_h * ky
+        cx = left + block_w / 2
 
     # Render separate animated emojis attached to caption (template-driven or manually added)
     cap_emojis = cap.get("emojis") or []
@@ -545,4 +590,4 @@ def anim_windows(st, cap):
     return [(a, min(b, cap["e"])) for a, b in out if b > a]
 
 
-__all__ = ["draw_caption", "resolve", "anim_windows", "sub_times", "make_font", "qcolor"]
+__all__ = ["draw_caption", "stretch_of", "resolve", "anim_windows", "sub_times", "make_font", "qcolor"]

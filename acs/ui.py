@@ -5054,6 +5054,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
         self.view.placeholder = tr("drop")
         self.view.moved.connect(self._caption_moved)
         self.view.scaled.connect(self._caption_scaled)
+        self.view.stretched.connect(self._caption_stretched)
         self.view.spec_selected.connect(self._on_spec_selected)
         self.view.spec_edited.connect(self._on_spec_edited)
         self.view.move_done.connect(self._caption_move_done)
@@ -5502,6 +5503,25 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
         self.size_in.setRange(40, 250)
         self.size_in.valueChanged.connect(lambda x: self.set_opt("scale", x / 100.0))
         sv.addRow(tr("size"), self.size_in)
+        # Uniform scale (like CapCut): on = Size grows the caption evenly; off = Scale Width / Height stretch it apart
+        self.uni_in = QCheckBox("Uniform scale")
+        self.uni_in.setChecked(True)
+        self.uni_in.setToolTip("On: width and height scale together.\n"
+                               "Off: set width and height on their own (or drag a corner on the video).\n"
+                               "Turning it back on returns the text to its normal shape.")
+        self.uni_in.toggled.connect(self._uniform_toggled)
+        sv.addRow("", self.uni_in)
+        self.sx_in = QSlider(Qt.Horizontal)
+        self.sy_in = QSlider(Qt.Horizontal)
+        for sl_, k_ in ((self.sx_in, "scale_x"), (self.sy_in, "scale_y")):
+            sl_.setRange(30, 300)
+            sl_.setValue(100)
+            sl_.valueChanged.connect(lambda x, k_=k_: self.set_opt(k_, x / 100.0))
+            sl_.valueChanged.connect(lambda x, sl_=sl_: sl_.setToolTip("%d%%" % x))
+        sv.addRow("Scale Width", self.sx_in)
+        sv.addRow("Scale Height", self.sy_in)
+        self._style_form = sv
+        self._show_stretch_rows(False)
         self.pos_in = QComboBox()
         self.pos_in.addItem("—", None)
         for k in ("bottom", "middle", "top", "custom"):
@@ -7894,6 +7914,8 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
             self.opts[k] = v
         if k == "scale" and hasattr(self, "view"):
             self.view.cap_scale = float(self.opts.get("scale", 1.0) or 1.0)
+        if k in ("scale_x", "scale_y") and hasattr(self, "view"):
+            self.view.cap_stretch = self._cap_stretch()
         self.settings["opts"] = self.opts
         save_settings(self.settings)
         self.autosave()
@@ -7934,6 +7956,57 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
         if hasattr(self, "size_in"):
             self._syncing = True
             self.size_in.setValue(int(round(sc * 100)))
+            self._syncing = False
+
+    def _cap_stretch(self):
+        """(width, height) stretch of the captions: (1, 1) while Uniform scale is on."""
+        if self.opts.get("uniform", True) is not False:
+            return 1.0, 1.0
+        return (float(self.opts.get("scale_x", 1.0) or 1.0), float(self.opts.get("scale_y", 1.0) or 1.0))
+
+    def _show_stretch_rows(self, on):
+        for w_ in (self.sx_in, self.sy_in):
+            try:
+                self._style_form.setRowVisible(w_, on)
+            except Exception:  # Qt < 6.4: hide the slider itself
+                w_.setVisible(on)
+
+    def _uniform_toggled(self, on):
+        if getattr(self, "_syncing", False):
+            return
+        if on:  # back to one Size: the text gets its normal shape again
+            for k_ in ("uniform", "scale_x", "scale_y"):
+                self.opts.pop(k_, None)
+        else:
+            self.opts["uniform"] = False
+            self.opts.setdefault("scale_x", 1.0)
+            self.opts.setdefault("scale_y", 1.0)
+        self._syncing = True
+        self.sx_in.setValue(int(round(float(self.opts.get("scale_x", 1.0)) * 100)))
+        self.sy_in.setValue(int(round(float(self.opts.get("scale_y", 1.0)) * 100)))
+        self._syncing = False
+        self._show_stretch_rows(not on)
+        if hasattr(self, "view"):
+            self.view.cap_uniform = bool(on)
+            self.view.cap_stretch = self._cap_stretch()
+        self.settings["opts"] = self.opts
+        save_settings(self.settings)
+        self.autosave()
+        self.update_preview()
+
+    def _caption_stretched(self, kx, ky):
+        """A caption corner dragged on the video with Uniform scale off: width and height apart."""
+        kx = max(0.3, min(3.0, round(float(kx), 3)))
+        ky = max(0.3, min(3.0, round(float(ky), 3)))
+        self.opts["uniform"] = False
+        self.opts["scale_x"], self.opts["scale_y"] = kx, ky
+        self.view.cap_stretch = (kx, ky)
+        self.view.st = self.style()
+        self.view.update()
+        if hasattr(self, "sx_in"):
+            self._syncing = True
+            self.sx_in.setValue(int(round(kx * 100)))
+            self.sy_in.setValue(int(round(ky * 100)))
             self._syncing = False
 
     def _caption_move_done(self):
@@ -8028,6 +8101,15 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
         self.size_in.setValue(int(self.opts.get("scale", 1.0) * 100))
         if hasattr(self, "view"):
             self.view.cap_scale = float(self.opts.get("scale", 1.0) or 1.0)
+        if hasattr(self, "uni_in"):
+            uni = self.opts.get("uniform", True) is not False
+            self.uni_in.setChecked(uni)
+            self.sx_in.setValue(int(round(float(self.opts.get("scale_x", 1.0) or 1.0) * 100)))
+            self.sy_in.setValue(int(round(float(self.opts.get("scale_y", 1.0) or 1.0) * 100)))
+            self._show_stretch_rows(not uni)
+            if hasattr(self, "view"):
+                self.view.cap_uniform = uni
+                self.view.cap_stretch = self._cap_stretch()
         self.pos_in.setCurrentIndex(max(0, self.pos_in.findData(
             "custom" if "cx" in self.opts else self.opts.get("pos"))))
         self.align_in.setCurrentIndex(max(0, self.align_in.findData(self.opts.get("halign", "center"))))
@@ -8073,8 +8155,8 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
 
     def reset_style(self):
         for k in (
-            "scale", "pos", "y_off", "upper", "color", "hi", "ar_boost", "cx", "cy", "halign",
-            "font", "bold", "italic", "hi_anim", "hi_scale", "word_highlight",
+            "scale", "uniform", "scale_x", "scale_y", "pos", "y_off", "upper", "color", "hi", "ar_boost", "cx", "cy",
+            "halign", "font", "bold", "italic", "hi_anim", "hi_scale", "word_highlight",
             "letter_spacing", "word_spacing", "line_spacing", "max_words_line", "max_lines", "cap_width",
             "emoji_pos", "emoji_size", "emoji_anim", "emoji_exit", "emoji_loop",
         ):

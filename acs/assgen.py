@@ -1,9 +1,12 @@
 """Turn captions + a template into an .ass subtitle file (burned in by FFmpeg/libass).
 libass shapes Urdu (Nastaliq) and Hindi (Devanagari) with HarfBuzz + FriBidi."""
+import re
+
 from .captions import script_of, text_of
 from .templates import DEFAULT as _TPL_DEFAULT
 
 SCALE_ANIMS = ("pop", "bounce", "zoom")
+_FSC = re.compile(r"\\fsc([xy])(\d+(?:\.\d+)?)")
 
 
 def ass_color(hexc, alpha=1.0):
@@ -57,6 +60,15 @@ def resolve(tpl, opts):
             d = _TPL_DEFAULT.get(k)
             st[k] = d if isinstance(d, str) else {"pos": "bottom", "halign": "center", "font": "Noto Sans"}.get(k, "none")
     st["size"] = st["size"] * float(opts.get("scale", 1.0))
+    # the user's Size: the caption grows as a whole, its words keep their lines (see render.draw_caption)
+    st["user_scale"] = float(st.get("user_scale", 1.0) or 1.0) * float(opts.get("scale", 1.0) or 1.0)
+    # Uniform scale off: separate width / height stretch (kept when an already resolved style is resolved again)
+    for k in ("scale_x", "scale_y"):
+        v = opts.get(k, st.get(k))
+        try:
+            st[k] = max(0.3, min(3.0, float(v))) if v is not None else 1.0
+        except (TypeError, ValueError):
+            st[k] = 1.0
     st["y_off"] = float(opts["y_off"]) if opts.get("y_off") is not None else float(st.get("y_off", 0.0))
     st["font_ar"] = st.get("font_ar") or opts.get("font_ar") or "Jameel Noori Nastaleeq"
     st["font_hi"] = st.get("font_hi") or opts.get("font_hi") or "Baloo 2"
@@ -125,13 +137,15 @@ def build_ass(caps, tpl, W, H, opts=None):
     size, an, x, y = geometry(st, W, H)
     box = bool(st.get("box"))
     ow = st["ow"] * size
-    style = ("Style: Cap,{font},{fs},{pc},{sc},{oc},{bc},{b},{i},0,0,100,100,0,0,{bs},{ol},{sh},{an},"
+    kx, ky = float(st.get("scale_x", 1.0) or 1.0), float(st.get("scale_y", 1.0) or 1.0)
+    style = ("Style: Cap,{font},{fs},{pc},{sc},{oc},{bc},{b},{i},0,0,{fx},{fy},0,0,{bs},{ol},{sh},{an},"
              "{ml},{mr},{mv},1").format(
         font=st["font"], fs=int(round(size)),
         pc=ass_color(st["color"], st["fill_alpha"]), sc=ass_color(st["color"], st["fill_alpha"]),
         oc=ass_color(st["box"], st["ba"]) if box else ass_color(st["outline"]),
         bc=ass_color(st["shadow"] or "#000000", st["sa"] if st["shadow"] else 0.0),
         b=-1 if st["bold"] else 0, i=-1 if st["italic"] else 0,
+        fx="%g" % round(kx * 100, 1), fy="%g" % round(ky * 100, 1),
         bs=3 if box else 1, ol="%.1f" % (size * 0.22 if box else ow),
         sh="%.1f" % (st["sd"] * size if st["shadow"] and not box else 0), an=an,
         ml=int(W * 0.06), mr=int(W * 0.06), mv=int(H * 0.09))
@@ -150,9 +164,17 @@ def build_ass(caps, tpl, W, H, opts=None):
     hs = int(round(st["hi_scale"] * 100))
     pos = r"\an%d\pos(%d,%d)" % (an, x, y)
 
+    def stretch(txt):
+        # \fscx / \fscy in a line replace the style's ScaleX / ScaleY: keep the width / height stretch in them
+        if kx == 1.0 and ky == 1.0:
+            return txt
+        return _FSC.sub(lambda m: "\\fsc%s%g" % (m.group(1), round(float(m.group(2)) * (kx if m.group(1) == "x" else ky), 1)),
+                        txt)
+
     def emit(s, e, body_main, body_glow, lead):
         if e - s < 0.01:
             return
+        body_main, body_glow, lead = stretch(body_main), stretch(body_glow), stretch(lead)
         if glow:
             ev.append("Dialogue: 0,%s,%s,Cap,,0,0,0,,{%s%s%s}%s" % (_t(s), _t(e), pos, lead, gtag, body_glow))
         ev.append("Dialogue: 1,%s,%s,Cap,,0,0,0,,{%s%s}%s" % (_t(s), _t(e), pos, lead, body_main))
