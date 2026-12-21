@@ -142,14 +142,14 @@ def simplify_timeline_toolbar(w):
 # ------------------------------------------------------------------ caption style tab
 # section title, open by default, widget attribute names that belong to it (first match wins)
 _STYLE_SECTIONS = [
-    ("Text", True, ["cap_font_in", "size_in", "bold_in", "italic_in", "col_btn", "upper_in"]),
+    ("Text", True, ["cap_font_in", "size_in", "uni_in", "sx_in", "sy_in", "bold_in", "italic_in", "col_btn", "upper_in"]),
     ("Highlight", True, ["hi_btn", "hi_anim_in", "hi_scale_in"]),
     ("Position", True, ["pos_in", "align_in", "off_in", "cap_w_in"]),
     ("Spacing & lines", False, ["ls_in", "ws_in", "lns_in", "max_wpl_in", "max_lines_in"]),
     ("Urdu & Hindi", False, ["urfont_in", "urboost_in", "hifont_in"]),
     ("Emoji", False, ["em_pos_in", "em_size_in", "em_ent_in", "em_ext_in", "em_loop_in"]),
 ]
-_PERCENT = {"size_in", "urboost_in", "hi_scale_in", "ws_in", "cap_w_in", "em_size_in", "off_in"}
+_PERCENT = {"size_in", "sx_in", "sy_in", "urboost_in", "hi_scale_in", "ws_in", "cap_w_in", "em_size_in", "off_in"}
 
 
 def _item_widgets(item):
@@ -185,6 +185,7 @@ def _slider_box(slider, suffix=""):
     slider.rangeChanged.connect(lambda lo, hi: sp.setRange(lo, hi))
     sp.valueChanged.connect(slider.setValue)
     row = QWidget()
+    row.setObjectName("sliderRow")  # the window can hide the whole row (e.g. Scale Width while Uniform scale is on)
     lay = QHBoxLayout(row)
     lay.setContentsMargins(0, 0, 0, 0)
     lay.setSpacing(8)
@@ -330,6 +331,8 @@ def regroup_style_tab(w):
             v.addWidget(fld) if isinstance(fld, QWidget) else v.addLayout(fld)
     v.addStretch(1)
     sw.setStyleSheet(section_css())
+    if hasattr(w, "_show_stretch_rows") and hasattr(w, "uni_in"):  # rows moved: hide / show them again
+        w._show_stretch_rows(not w.uni_in.isChecked())
 
 
 def _pair(lbl, fld):
