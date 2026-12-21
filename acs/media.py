@@ -61,6 +61,18 @@ def probe(path):
     return info
 
 
+def cached_probe(path):
+    """probe() only when the file was already probed (unchanged since): no FFprobe run, None otherwise."""
+    try:
+        stt = os.stat(path)
+        key = (os.path.normcase(os.path.abspath(path)), stt.st_size, stt.st_mtime_ns)
+    except (OSError, TypeError, ValueError):
+        return None
+    with _PROBE_LOCK:
+        hit = _PROBE_CACHE.get(key)
+    return dict(hit) if hit is not None else None
+
+
 def probe_many(paths):
     """Probe several files at once (parallel ffprobe), so dropping 20 clips does not freeze the window 20 times."""
     paths = [p for p in dict.fromkeys(paths or []) if p]
@@ -71,17 +83,47 @@ def probe_many(paths):
         return list(ex.map(probe, paths))
 
 
-def _probe(path):
-    r = run([tool("ffprobe"), "-v", "error", "-print_format", "json", "-show_format", "-show_streams", path])
+def _num(v):
     try:
-        d = json.loads(r.stdout.decode("utf-8", "replace"))
+        x = float(v)
+    except (TypeError, ValueError):
+        return 0.0
+    return x if x == x and x > 0 else 0.0  # "N/A", NaN and negatives count as unknown
+
+
+def exact_audio_duration(path, timeout=30):
+    """The real length of a file's first audio stream, read by copying its packets (no decoding, fast): for files
+    whose header gives no length or only a guess from the bitrate (MP3 without a VBR header or with junk before
+    the first frame, WAV written by a recorder that never closed its header). 0.0 when it cannot be read."""
+    try:
+        r = run([tool("ffmpeg"), "-nostdin", "-v", "error", "-i", path, "-map", "0:a:0", "-c", "copy", "-f", "null",
+                 "-progress", "pipe:1", "-nostats", "-"], timeout=timeout)
+    except Exception:
+        return 0.0
+    best = 0.0
+    for line in (r.stdout or b"").decode("ascii", "replace").splitlines():
+        k, _, v = line.partition("=")
+        if k in ("out_time_us", "out_time_ms"):  # both are microseconds in FFmpeg's progress output
+            try:
+                best = max(best, int(v.strip()) / 1e6)
+            except ValueError:
+                pass
+    return best
+
+
+def _probe(path):
+    try:
+        r = run([tool("ffprobe"), "-v", "warning", "-print_format", "json", "-show_format", "-show_streams", path],
+                timeout=60)
+        out, err = r.stdout or b"", (r.stderr or b"").decode("utf-8", "replace")
+    except Exception as ex:  # ffprobe missing, or hung on a dead network drive
+        out, err = b"", str(ex)
+    try:
+        d = json.loads(out.decode("utf-8", "replace"))
     except ValueError:
         d = {}
     info = {"duration": 0.0, "width": 0, "height": 0, "fps": 30.0, "has_video": False, "has_audio": False}
-    try:
-        info["duration"] = float(d.get("format", {}).get("duration", 0) or 0)
-    except ValueError:
-        pass
+    info["duration"] = _num(d.get("format", {}).get("duration"))
     fmt_name = (d.get("format", {}).get("format_name") or "").lower()
     fmt_parts = {x.strip() for x in fmt_name.split(",") if x.strip()}
     audio_fmts = {"wav", "mp3", "aac", "adts", "flac", "ogg", "oga", "opus", "aiff", "wma", "asf"}
@@ -117,7 +159,41 @@ def _probe(path):
     is_img_ext = os.path.splitext(path)[1].lower() in (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif")
     if info["has_video"] and not info["has_audio"] and (is_img_fmt or is_img_ext):
         info.update(image=True, duration=3600.0, has_audio=False)  # a still: as long as it is stretched
+        return info
+    if info["has_audio"] and not info["has_video"]:
+        # an audio file whose header has no length, or only a guess from the bitrate: count it (else the clip got
+        # left off the timeline as "0 s long", or came out far longer than the sound)
+        pcm = all((s.get("codec_name") or "").startswith("pcm_") for s in streams if s.get("codec_type") == "audio")
+        guessed = "estimating duration from bitrate" in err.lower() and not pcm  # plain WAV: the bitrate is exact
+        if not info["duration"]:
+            info["duration"] = max([_num(s.get("duration")) for s in streams if s.get("codec_type") == "audio"] or [0.0])
+        if guessed or not info["duration"]:
+            real = exact_audio_duration(path)
+            if real > 0:
+                info["duration"] = real
+    if not (info["has_audio"] or info["has_video"]):
+        lines = [ln.strip() for ln in err.splitlines() if ln.strip()]
+        info["error"] = (lines[-1] if lines else "no sound or picture found")[-300:]
     return info
+
+
+def unreadable_reason(path, info=None):
+    """Why a file cannot go on the timeline: ("", "") when it can, else (code, detail) with code one of
+    "gone" (not there any more), "empty" (0 bytes: still downloading or saving), "locked" (Windows refuses to open
+    it), "nolen" (no length: cut off) or "nosound" (no sound or picture FFmpeg can read); detail = FFmpeg's words."""
+    if not path or not os.path.isfile(path):
+        return "gone", ""
+    try:
+        if os.path.getsize(path) == 0:
+            return "empty", ""
+        with open(path, "rb") as f:
+            f.read(16)
+    except OSError as ex:
+        return "locked", ex.strerror or str(ex)
+    info = info if info is not None else probe(path)
+    if info.get("has_audio") or info.get("has_video"):
+        return ("nolen", "") if (info.get("duration") or 0) <= 0 else ("", "")
+    return "nosound", (info.get("error") or "").replace(path + ": ", "").strip()
 
 
 def probe_duration(path):
