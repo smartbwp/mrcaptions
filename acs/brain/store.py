@@ -42,6 +42,7 @@ class BrainStore:
         self.path = path
         self._lock = threading.RLock()
         self.data = _empty()
+        self.shared = {}   # kind -> keep rate of all users (shared.py), the starting point before own choices
         self._load()
 
     # ------------------------------------------------------------------ file
@@ -105,10 +106,14 @@ class BrainStore:
             self.save()
 
     def confidence(self, kind):
-        """0..1, how likely the user wants this kind of suggestion. Starts at 0.5 and moves slowly."""
+        """0..1, how likely the user wants this kind of suggestion. Starts at what all users do (or 0.5) and moves
+        slowly with this user's own choices."""
         c = self.data["choices"].get(kind) or {}
         yes = c.get("kept", 0) + 0.5 * c.get("changed", 0)
         no = c.get("skipped", 0) + 2.0 * c.get("undone", 0)
+        if kind in self.shared:
+            w = 6.0  # the shared rate counts like 6 of the user's own decisions
+            return (yes + w * self.shared[kind]) / (yes + no + w)
         return (yes + 2.0) / (yes + no + 4.0)
 
     def decisions(self, kind):

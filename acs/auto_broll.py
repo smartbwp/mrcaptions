@@ -30,9 +30,14 @@ def extract_keywords(text, max_k=4):
     return BQ.keywords(text, max_k=max_k)
 
 
-def build_search_queries(text):
+def build_search_queries(text, topic=None):
     """Ordered queries for one segment: its 3 strongest keywords together, then 2, then each of the top 2 alone.
+    With `topic` (the whole video's subject, from brain.topic.core_topic) a vague sentence word is searched together
+    with the video's subject ("bank" in a river video -> "bank river").
     Returns ([], []) when the segment has nothing to picture (only glue words), so nothing unrelated is searched."""
+    if topic and topic.get("words"):
+        from .brain import topic as BT
+        return BT.queries_for(text, topic, fill_vague=False)
     kws = extract_keywords(text, max_k=5)
     if not kws:
         return [], []
@@ -918,8 +923,10 @@ def auto_find_and_fetch(caps, raw_words=None, selected_idx=-1, root="", orient="
                         pexels_key="", pixabay_key="", google_key="", google_cx="",
                         max_slots=16, timeline_end=0.0, fill_gaps=True, cancel=None,
                         on_progress=None, on_placement=None, documentary_mode=False,
-                        images_only=False):
+                        images_only=False, topic=None, use_topic=True):
     """Find B-roll for each visual transcript segment.
+    The brain first reads the whole transcript for the video's core topic (`topic`, or worked out here when
+    `use_topic`), so each sentence's search stays on the video's subject.
     Image Mode (`documentary_mode` or `images_only`): pictures about the caption's topic from the web image layers
     (see resolve_broll_for_scene); offline, matching pictures from the local library.
     Image Mode off: videos only, never a picture:
@@ -929,6 +936,12 @@ def auto_find_and_fetch(caps, raw_words=None, selected_idx=-1, root="", orient="
     4) offline: stock videos downloaded before
     Returns {"ok": True, "placements": [...], "stats": {...}}."""
     image_mode = bool(documentary_mode or images_only)
+    if topic is None and use_topic:
+        try:
+            from .brain import topic as BT
+            topic = BT.core_topic(caps or [])
+        except Exception:
+            topic = None
     segments = build_visual_segments(
         caps=caps, raw_words=raw_words, selected_idx=selected_idx,
         max_slots=max_slots, timeline_end=timeline_end, fill_gaps=fill_gaps,
@@ -945,6 +958,7 @@ def auto_find_and_fetch(caps, raw_words=None, selected_idx=-1, root="", orient="
         "warnings": [],
         "source_log": [],
         "google_unconfigured": False,
+        "topic": topic or {},
     }
     if not segments:
         return {"ok": True, "placements": [], "stats": stats}
@@ -985,7 +999,7 @@ def auto_find_and_fetch(caps, raw_words=None, selected_idx=-1, root="", orient="
     for idx, seg in enumerate(segments):
         if cancel is not None and cancel.is_set():
             break
-        queries, kws = build_search_queries(seg.get("text") or "")
+        queries, kws = build_search_queries(seg.get("text") or "", topic)
         if not queries:
             stats["failed_segments"] += 1
             # Only filler words here ("dosto aaj hum baat karenge"): no search, the clip before it stays on screen

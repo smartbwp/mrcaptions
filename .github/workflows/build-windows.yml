@@ -77,7 +77,7 @@ jobs:
         run: |
           $env:PATH = "$PWD\bin;$env:PATH"
           $fail = 0
-          foreach ($t in "disk_full_test", "doc_images_test", "voicefx_test", "preview_perf_test", "update_restart_test", "fish_retry_test", "caption_stretch_test", "brain_core_test") {
+          foreach ($t in "disk_full_test", "doc_images_test", "voicefx_test", "preview_perf_test", "update_restart_test", "fish_retry_test", "caption_stretch_test", "brain_core_test", "brain_features_test") {
             Write-Host "===== $t"
             $p = Start-Process .venv\Scripts\python.exe -ArgumentList "tests\$t.py" -NoNewWindow -PassThru `
                    -RedirectStandardOutput "temp\$t.out" -RedirectStandardError "temp\$t.err"
