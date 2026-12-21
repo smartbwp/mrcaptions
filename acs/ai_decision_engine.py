@@ -32,6 +32,14 @@ def can_use_fast_ass_captions(caps, st, ff_caps, fast):
         return False
     if st.get("hi_box") or st.get("skew") or float(st.get("fill_alpha", 1.0)) <= 0.01:
         return False
+    # libass only knows the entrance animations in assgen.anim_in; the moving ones (per-word entrances, exits, the
+    # sliding highlight, looping motion) are drawn by the app so the video matches the preview
+    if str(st.get("anim") or "none") not in ("none", "pop", "bounce", "zoom", "fade", "slide"):
+        return False
+    if any(str(st.get(k) or "none") != "none" for k in ("word_in", "word_loop", "anim_out")):
+        return False
+    if st.get("hi_anim") == "glide":
+        return False
     # Emoji templates and manually attached emojis require Qt draw_caption (pam_crop) for color + animation parity
     if st.get("emoji") or any(c.get("emojis") for c in caps):
         return False
@@ -48,6 +56,18 @@ def can_use_fast_ass_captions(caps, st, ff_caps, fast):
             if any(ord(ch) >= 0x1F000 or 0x2600 <= ord(ch) <= 0x27BF or ord(ch) in (0x2B50, 0x203C) for ch in t):
                 return False
     return True
+
+
+def _anim_fps(st, fast):
+    """How often a moving caption is drawn: 8 / 20 per second, or 15 / 30 for the motion templates (Animated), whose
+    word entrances last under a quarter of a second and would look like jumps at 8."""
+    try:
+        from .render import has_motion
+        if st and has_motion(st):
+            return 15.0 if fast else 30.0
+    except Exception:
+        pass
+    return 8.0 if fast else 20.0
 
 
 def _pick_backend_and_codec(hw_info, gpu_info, ff_caps, bench, forced_encoder, want_hevc, W, H, codec_pref="auto"):
@@ -166,7 +186,7 @@ def decide_pipeline(hw_info, gpu_info, ff_caps, bench, timeline_ctx, encoder="au
         "fallback_chain": sel["fallback_chain"],
         "reason": sel["reason"],
         "caption_mode": caption_mode,
-        "anim_fps": 8.0 if fast else 20.0,
+        "anim_fps": _anim_fps(st, fast),
         "ff_threads": ff_threads,
         "cap_workers": cap_workers,
         "low_end_mode": low_end,

@@ -37,7 +37,7 @@ def resolve(tpl, opts):
     for k in (
         "color", "hi", "pos", "upper", "italic", "bold", "font", "outline", "ow",
         "shadow", "sd", "sa", "glow", "gw", "box", "ba", "hi_scale", "hi_anim",
-        "hi_box", "word_highlight", "cx", "cy", "halign",
+        "hi_box", "word_highlight", "cx", "cy", "halign", "word_in", "anim_out",
         "letter_spacing", "word_spacing", "line_spacing", "max_words_line", "max_lines", "cap_width",
         "emoji", "emoji_pos", "emoji_size", "emoji_rot", "emoji_opacity", "emoji_spacing",
         "emoji_anim", "emoji_exit", "emoji_loop", "emoji_anim_dur", "emoji_anim_speed",
@@ -52,7 +52,8 @@ def resolve(tpl, opts):
         if isinstance(v, (dict, list, set)) and not isinstance(st.get(k), (dict, list, tuple)):
             continue
         st[k] = v
-    for k in ("anim", "hi_anim", "font", "pos", "halign", "emoji_anim", "emoji_exit", "emoji_loop", "emoji_pos"):
+    for k in ("anim", "hi_anim", "font", "pos", "halign", "emoji_anim", "emoji_exit", "emoji_loop", "emoji_pos",
+              "word_in", "anim_out", "word_loop"):
         if isinstance(st.get(k), (dict, list, set)):
             d = _TPL_DEFAULT.get(k)
             st[k] = d if isinstance(d, str) else {"pos": "bottom", "halign": "center", "font": "Noto Sans"}.get(k, "none")

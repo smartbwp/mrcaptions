@@ -35,6 +35,7 @@ T = {
     "favorites": "Favoris",
     "all": "Tout",
     "Trending": "Tendance",
+    "Animated": "Animés",
     "Podcast": "Podcast / Shorts",
     "NEW": "NOUVEAU",
     "Viral": "Shorts viraux",
