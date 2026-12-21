@@ -241,6 +241,15 @@ CM = {"query": {"pages": {"5": {"pageid": 5, "index": 1, "title": "File:Door kno
     "extmetadata": {"LicenseShortName": {"value": "CC BY-SA 4.0"}, "Artist": {"value": "<a>Ann</a>"}}}]},
     "6": {"pageid": 6, "index": 2, "title": "File:Knock.jpg", "imageinfo": [{"url": "https://upload.wikimedia.org/k.jpg"}]}}}}
 cm = FD.search_commons_audio("door knock", get=lambda url, **k: _Resp(CM))
+try:
+    FD.search_commons_audio("door knock", get=lambda url, **k: _Resp({"error": {"info": "Search is currently too busy"}}))
+    busy = ""
+except RuntimeError as e:
+    busy = str(e)
+check("Commons 'too busy' is reported, not shown as nothing found", "too busy" in busy, busy)
+_seen = {}
+FD.search_openverse_audio("x", get=lambda url, **k: _seen.update(k["params"]) or _Resp({"results": []}))
+check("Openverse asked for at most 20 (more needs a key)", _seen.get("page_size", 99) <= 20, _seen)
 check("Commons sounds: audio files only, maker kept", len(cm) == 1 and cm[0]["by"] == "Ann" and
       "CC BY-SA" in cm[0]["licence"], cm)
 got_live = []

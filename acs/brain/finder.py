@@ -128,7 +128,7 @@ def search_openverse_audio(q, timeout=12, limit=12, get=None):
     import requests
     get = get or requests.get
     r = get("https://api.openverse.org/v1/audio/", headers=UA, timeout=timeout,
-            params={"q": q, "page_size": 30, "mature": "false", "license_type": "commercial"})
+            params={"q": q, "page_size": 20, "mature": "false", "license_type": "commercial"})  # >20 needs a key
     if r.status_code != 200:
         raise RuntimeError("Openverse answered %s" % r.status_code)
     out = []
@@ -157,8 +157,11 @@ def search_commons_audio(q, timeout=12, limit=8, get=None):
         "gsrsearch": "%s filetype:audio" % q, "prop": "imageinfo", "iiprop": "url|extmetadata|mime|size"})
     if r.status_code != 200:
         raise RuntimeError("Wikimedia answered %s" % r.status_code)
+    js = r.json() or {}
+    if js.get("error"):  # e.g. "Search is currently too busy" comes back as 200 with an error
+        raise RuntimeError("Wikimedia: %s" % str((js["error"] or {}).get("info") or "error")[:80])
     out = []
-    pages = sorted(((r.json() or {}).get("query") or {}).get("pages", {}).values(), key=lambda p: p.get("index", 0))
+    pages = sorted((js.get("query") or {}).get("pages", {}).values(), key=lambda p: p.get("index", 0))
     for pg in pages:
         ii = (pg.get("imageinfo") or [{}])[0]
         url = str(ii.get("url") or "")
