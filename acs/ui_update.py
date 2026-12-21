@@ -257,13 +257,36 @@ class UpdateDialog(QDialog):
         run_bg(lambda: updater.download(self.info, lambda f: br.progress.emit(f, ""), self.cancel), br)
 
     def _install(self, new_dir):
-        from PySide6.QtWidgets import QApplication
-        updater.install_and_restart(new_dir)
-        QApplication.instance().quit()
+        install_and_quit(self.win, new_dir)
 
     def reject(self):
         self.cancel.set()
         super().reject()
+
+
+def install_and_quit(win, new_dir):
+    """Start the updater, then close MrCaptions for sure so it can copy the new files and open the new version.
+    The updater waits for this app to end. Before, a plain quit() asked the windows to close, and the editor window
+    answers a close by going back to Home (or asking "Save changes?"), so the old app stayed open and the new one
+    never started. Now the project is saved first, the window closes without those steps, and a timer ends the
+    process if something still holds it open."""
+    from PySide6.QtWidgets import QApplication
+    try:
+        win.flush_save()  # the open project is written now: no "Save changes?" question while closing
+    except Exception:
+        pass
+    updater.install_and_restart(new_dir)
+    win._updating = True
+    win._exiting_app = True
+    win._dirty = False
+    t = threading.Timer(25, lambda: os._exit(0))  # safety net: the updater can't start the new app while we run
+    t.daemon = True
+    t.start()
+    try:
+        win.close()
+    except Exception:
+        pass
+    QApplication.instance().quit()
 
 
 def _left(sec):
