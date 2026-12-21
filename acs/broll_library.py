@@ -460,11 +460,12 @@ def set_tags(asset_id_or_path, tags):
     return t
 
 
-def search_local_best(keywords, orientation="", media_type="video", exclude_paths=None):
-    """Score local assets (User + downloaded stock videos/images) against visual keywords."""
-    rows = query_assets("all", orientation=orientation, media_type=media_type)
+def search_local_best(keywords, orientation="", media_type="video", exclude_paths=None, category="all"):
+    """Score local assets (User + downloaded stock videos/images) against visual keywords.
+    `category` limits the rows as query_assets does ("user" = only the user's own B-roll)."""
+    rows = query_assets(category, orientation=orientation, media_type=media_type)
     if not rows and orientation:
-        rows = query_assets("all", orientation="", media_type=media_type)
+        rows = query_assets(category, orientation="", media_type=media_type)
     excl = {os.path.abspath(p) for p in (exclude_paths or ())}
     kws = [k.lower().strip() for k in keywords if k and len(k.strip()) >= 2]
     best, best_sc = None, 0
