@@ -23,6 +23,8 @@ os.makedirs(OUT, exist_ok=True)
 WORK = tempfile.mkdtemp(prefix="brain_shots_")
 BS.STORE_FILE = os.path.join(WORK, "brain.json")
 import acs.ui_brain as UB  # noqa: E402
+import acs.ai.conversation_manager as CVM  # noqa: E402
+CVM.ConversationManager.__init__.__defaults__ = (os.path.join(WORK, "conversations.json"),)  # not the PC's own chats
 UB._STORE = BS.BrainStore(BS.STORE_FILE)
 
 VID = os.path.join(WORK, "talk.mp4")

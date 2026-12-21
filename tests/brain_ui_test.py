@@ -23,6 +23,8 @@ from acs.paths import tool  # noqa: E402
 WORK = tempfile.mkdtemp(prefix="brain_ui_test_")
 BS.STORE_FILE = os.path.join(WORK, "brain.json")  # never touch the real learning file
 import acs.ui_brain as UB  # noqa: E402
+import acs.ai.conversation_manager as CVM  # noqa: E402
+CVM.ConversationManager.__init__.__defaults__ = (os.path.join(WORK, "conversations.json"),)  # not the PC's own chats
 UB._STORE = BS.BrainStore(BS.STORE_FILE)
 VID = os.path.join(WORK, "talk.mp4")
 subprocess.run([tool("ffmpeg"), "-nostdin", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:d=40:r=25",

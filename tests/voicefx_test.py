@@ -19,7 +19,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from acs import autotune as AT, sequence as Q, voicefx as VF  # noqa: E402
 from acs.paths import tool  # noqa: E402
 
-FF = tool("ffmpeg")
+FF = os.environ.get("MRC_TEST_FFMPEG") or tool("ffmpeg")  # MRC_TEST_FFMPEG: try another FFmpeg build
 SR = 48000
 F0, FORMANTS = 120.0, (700.0, 1220.0, 2600.0)
 fails = []
@@ -151,6 +151,44 @@ def formants(x, sr):
     return p1, peak(p1 + 250, 1800)
 
 
+def _lpc_env(sig, sr, order=14, d=4):
+    """Smooth spectral envelope (LPC at 12 kHz, frames of 0.5-2.5 s averaged): the voice's shape without the
+    harmonics, so the result does not jump with where the harmonics happen to fall."""
+    y = np.asarray(sig, dtype=float)
+    y = y[:len(y) // d * d].reshape(-1, d).mean(1)
+    fs = sr / d
+    fl, hop = 512, 128
+    w = np.hanning(fl)
+    acc, k = np.zeros(1025), 0
+    for s in range(int(0.5 * fs), min(len(y) - fl, int(2.5 * fs)), hop):
+        fr = y[s:s + fl] * w
+        if np.sum(fr ** 2) < 1e-6:
+            continue
+        r = np.correlate(fr, fr, "full")[fl - 1:fl + order]
+        R = np.array([[r[abs(i - j)] for j in range(order)] for i in range(order)]) + np.eye(order) * r[0] * 1e-6
+        a = np.linalg.solve(R, r[1:order + 1])
+        acc += -np.log(np.maximum(np.abs(np.fft.rfft(np.concatenate([[1.0], -a]), 2048)), 1e-9))
+        k += 1
+    return np.fft.rfftfreq(2048, 1 / fs), acc / max(1, k)
+
+
+def shape_scale(ref, y, sr=SR):
+    """How far the voice's shape (its formants) moved from ref to y: the frequency scale that makes ref's envelope
+    fit y's best over 300-2800 Hz (1.0 = same shape). Replaces reading F1/F2 off single harmonics, which can be off
+    by a whole harmonic and gave different answers with different FFmpeg builds for the same sound."""
+    f, ex = _lpc_env(ref, sr)
+    _f, ey = _lpc_env(y, sr)
+    band = (f > 300) & (f < 2800)
+    eyb = ey[band] - ey[band].mean()
+    best, err = 1.0, None
+    for sc in np.exp(np.linspace(np.log(0.6), np.log(1.6), 401)):
+        exs = np.interp(f[band] / sc, f, ex)
+        e = np.mean((eyb - (exs - exs.mean())) ** 2)
+        if err is None or e < err:
+            best, err = float(sc), e
+    return best
+
+
 def near(got, want, f0):
     return abs(got - want) <= max(0.10 * want, f0 / 2 + 10)
 
@@ -190,9 +228,8 @@ def main():
         g0 = pitch(y, sr)
         want0 = f0 * 2 ** (p["pitch"] / 12)
         check(abs(g0 / want0 - 1) < 0.03, "%s: pitch %.1f Hz (want %.1f)" % (key, g0, want0))
-        g1, g2 = formants(y, sr)
         wf = 1 + p["formant"] / 100
-        got = np.sqrt(g1 / f1 * g2 / f2)  # how far the voice's shape moved (F1, F2 together)
+        got = shape_scale(x[int(0.5 * SR):], y)  # how far the voice's shape moved (output starts at 0.5 s)
         pr = 2 ** (p["pitch"] / 12)
         # FFmpeg alone would move the shape with the pitch (x pr); it has to land near the formant setting instead
         check(abs(np.log(got / wf)) < 0.7 * abs(np.log(pr / wf)) + 0.05,
@@ -203,8 +240,7 @@ def main():
         out = os.path.join(tmp, "formant_%d.wav" % fm)
         VF.render(src, out, 0.0, 3.0, VF.norm({"mode": "custom", "formant": fm}), FF)
         y, sr = read_wav(out)
-        g1, g2 = formants(y, sr)
-        got = np.sqrt(g1 / f1 * g2 / f2)
+        got = shape_scale(x, y)
         check(abs(pitch(y, sr) - F0) < 2 and abs(np.log(got / (1 + fm / 100.0))) < 0.04,
               "formant %+d%% alone: shape x%.3f, pitch kept" % (fm, got))
 
@@ -288,8 +324,7 @@ def main():
     out = os.path.join(tmp, "pitch_only.wav")
     VF.render(src, out, 0.0, 3.0, p, FF)
     y, sr = read_wav(out)
-    g1, g2 = formants(y, sr)
-    got = np.sqrt(g1 / f1 * g2 / f2)
+    got = shape_scale(x, y)
     check(abs(np.log(got)) < 0.035, "pitch +4 only: voice shape stays (x%.3f; FFmpeg alone gives x1.260)" % got)
     check(abs(VF.f0_median(x.astype(np.float32)) - F0) < 4, "pitch finder: %.1f Hz" % VF.f0_median(x.astype(np.float32)))
 

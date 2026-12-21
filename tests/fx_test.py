@@ -7,6 +7,9 @@ from acs.paths import FONTS
 for f in glob.glob(os.path.join(FONTS, "*.ttf")): QFontDatabase.addApplicationFont(f)
 from acs import sequence as Q, media, templates, exporter
 from acs.render import resolve
+if len(sys.argv) < 2:  # run by hand with sample media; without it, say so instead of crashing
+    print("SKIP fx_test: needs 1 argument (S); see the top of this file for how to run it")
+    sys.exit(0)
 S = sys.argv[1]
 src = S + "/final_en.mp4"   # 16:9 video with sound
 i = media.probe(src); print("src", i["width"], i["height"], round(i["duration"], 2), i["has_audio"])

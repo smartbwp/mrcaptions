@@ -3,6 +3,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import acs.main as M
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
+if len(sys.argv) < 3:  # run by hand with sample media; without it, say so instead of crashing
+    print("SKIP ui9_test: needs 2 arguments (S, out); see the top of this file for how to run it")
+    sys.exit(0)
 S, out = sys.argv[1], sys.argv[2]
 orig = QApplication.exec
 def fake(self=None):

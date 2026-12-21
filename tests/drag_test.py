@@ -4,6 +4,9 @@ import acs.main as M
 from PySide6.QtCore import QTimer, QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
+if len(sys.argv) < 4:  # run by hand with sample media; without it, say so instead of crashing
+    print("SKIP drag_test: needs 3 arguments (media, captions file, output folder); see the top of this file")
+    sys.exit(0)
 media, capsf, out = sys.argv[1:4]
 orig = QApplication.exec
 def fake(self=None):

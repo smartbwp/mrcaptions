@@ -7,6 +7,9 @@ from acs.paths import FONTS
 for f in glob.glob(os.path.join(FONTS, "*.ttf")): QFontDatabase.addApplicationFont(f)
 from acs import sequence as Q, media, templates, exporter, audiotools as A, captools as C, overlays as O
 from acs.render import resolve
+if len(sys.argv) < 2:  # run by hand with sample media; without it, say so instead of crashing
+    print("SKIP tools_test: needs 1 argument (S); see the top of this file for how to run it")
+    sys.exit(0)
 S = sys.argv[1]
 src = S + "/jameel.mp4"; i = media.probe(src)
 clips = [Q.make_clip(src, i)]

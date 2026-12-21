@@ -111,6 +111,22 @@ jobs:
           }
           if ($fail) { throw "$fail test file(s) failed" }
 
+      - name: Voice changer with FFmpeg 8.1 (what users who started on 1.4.3 or older still have)
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $env:PATH = "$PWD\bin;$env:PATH"
+          New-Item -ItemType Directory -Force temp\ff81 | Out-Null
+          gh release download 8.1 -R GyanD/codexffmpeg -D temp\ff81 -p "*essentials_build.zip"
+          Expand-Archive (Get-ChildItem temp\ff81\*.zip)[0].FullName temp\ff81\x -Force
+          $ff81 = (Get-ChildItem temp\ff81\x -Recurse -Filter ffmpeg.exe)[0].FullName
+          & $ff81 -hide_banner -version | Select-Object -First 1
+          $env:MRC_TEST_FFMPEG = $ff81
+          .venv\Scripts\python.exe tests\voicefx_test.py 2>&1 | Select-String -Pattern "FFmpeg used|voice shape|alone|FAIL|ALL OK|SOME"
+          Write-Host "VFX81 exit $LASTEXITCODE"
+          Remove-Item Env:\MRC_TEST_FFMPEG
+          .venv\Scripts\python.exe tests\voicefx_ffmpeg_compare.py $ff81 "$PWD\bin\ffmpeg.exe"
+
       - name: Brain tab pictures (for the release report)
         continue-on-error: true
         shell: pwsh

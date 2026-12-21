@@ -11,6 +11,9 @@ import acs.main as M
 from PySide6.QtCore import QTimer, Qt
 from PySide6.QtWidgets import QApplication
 
+if len(sys.argv) < 2:  # run by hand with sample media; without it, say so instead of crashing
+    print("SKIP anim_templates_ui_test: needs 1 argument (S); see the top of this file for how to run it")
+    sys.exit(0)
 S = sys.argv[1]
 orig = QApplication.exec
 FAIL = []

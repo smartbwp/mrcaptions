@@ -4,6 +4,9 @@ import acs.main as M
 import acs.ui as U
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
+if len(sys.argv) < 3:  # run by hand with sample media; without it, say so instead of crashing
+    print("SKIP abouttab_shot: needs 2 arguments (out, lang); see the top of this file for how to run it")
+    sys.exit(0)
 out, lang = sys.argv[1], sys.argv[2]
 _ls = U.load_settings
 U.load_settings = lambda: dict(_ls(), ui_lang=lang)

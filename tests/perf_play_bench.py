@@ -9,6 +9,9 @@ try:
     import resource
 except ImportError:  # Windows
     resource = None
+if len(sys.argv) < 3:  # run by hand with sample media; without it, say so instead of crashing
+    print("SKIP perf_play_bench: needs 2 arguments (REPO, MEDIA); see the top of this file for how to run it")
+    sys.exit(0)
 REPO, MEDIA = sys.argv[1], sys.argv[2]
 NL = int(sys.argv[3]) if len(sys.argv) > 3 else 3
 USE_FX = int(sys.argv[4]) if len(sys.argv) > 4 else 1

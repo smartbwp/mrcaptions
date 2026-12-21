@@ -4,6 +4,9 @@ import acs.main as M
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 from acs import projects
+if len(sys.argv) < 3:  # run by hand with sample media; without it, say so instead of crashing
+    print("SKIP home_test: needs 2 arguments (S, out); see the top of this file for how to run it")
+    sys.exit(0)
 S, out = sys.argv[1], sys.argv[2]
 orig = QApplication.exec
 def fake(self=None):

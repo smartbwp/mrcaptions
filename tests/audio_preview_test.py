@@ -13,6 +13,11 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import shutil  # noqa: E402
+if os.name == "nt" or not shutil.which("pactl"):
+    # this test listens to a PulseAudio null sink (Linux); on Windows the player's sound can't be recorded this way
+    print("SKIP audio_preview_test: needs Linux with PulseAudio (pactl); nothing to check on this PC")
+    sys.exit(0)
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("MRC_NO_TELEMETRY", "1")
 import numpy as np

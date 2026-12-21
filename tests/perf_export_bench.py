@@ -3,6 +3,9 @@ usage: QT_QPA_PLATFORM=offscreen python tests/perf_export_bench.py REPO MEDIA_DI
 MEDIA_DIR holds v1.mp4 .. v4.mp4 (any 1080p clips). Env: FAST=1, MOVE=1 (a moving and a turned layer),
 NOCAPS=1, TPL=<caption template>, MAIN=/file.mp4, WH=1080x1920, NCAP=<captions>, MRC_CAPTION_FILES=1 (old path)."""
 import glob, os, sys, time, json
+if len(sys.argv) < 4:  # run by hand with sample media; without it, say so instead of crashing
+    print("SKIP perf_export_bench: needs 3 arguments (REPO, MEDIA, OUT); see the top of this file for how to run it")
+    sys.exit(0)
 REPO, MEDIA, OUT = sys.argv[1], sys.argv[2], sys.argv[3]
 NL = int(sys.argv[4]) if len(sys.argv) > 4 else 3
 TPL = os.environ.get("TPL", "word_single_yellow")
