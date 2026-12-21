@@ -2,6 +2,7 @@
 Plays PLAY_S seconds and prints UI-thread stalls, player paints/s, distinct layer frames/s and where time goes.
 usage: QT_QPA_PLATFORM=offscreen python tests/perf_play_bench.py REPO MEDIA_DIR [layers] [fx 0/1]
 MEDIA_DIR holds v1.mp4 .. v4.mp4 (any 1080p clips). Env: PLAY_S=12, BENCH_NOPROXY=1 (no edit proxies),
+BENCH_WAIT_PROXY=1 (play once the light edit copies are ready),
 MRC_PREVIEW_THREADS=0 (old UI-thread path), MRC_SIMULATE_RAM_GB=4 (low-end tier)."""
 import os, sys, time, json
 try:
@@ -145,9 +146,26 @@ def fake(self=None):
         print("RESULT " + json.dumps(out))
         app.quit()
     QTimer.singleShot(500, s1)
-    QTimer.singleShot(6000, s2)
-    QTimer.singleShot(6000 + int(PLAY_S * 1000), s3)
-    QTimer.singleShot(6000 + int(PLAY_S * 1000) + 8000, app.quit)
+    def wait_px():
+        from acs.media_proxy import PROXY_ENGINE
+        srcs = [c["src"] for c in w.clips] + [a["src"] for a in w.aclips if a.get("vt")]
+        ready = [PROXY_ENGINE.proxy_for(s) != s for s in srcs]
+        res.setdefault("w0", time.perf_counter())
+        if all(ready) or time.perf_counter() - res.setdefault("w0", time.perf_counter()) > 240:
+            print("proxies ready: %d/%d after %.0f s" % (sum(ready), len(ready), time.perf_counter() - res["w0"]), flush=True)
+            w._seq_changed(keep_player=False) if hasattr(w, "_seq_changed") else None
+            w.seek(1.0)
+            QTimer.singleShot(1500, s2)
+            QTimer.singleShot(1500 + int(PLAY_S * 1000), s3)
+        else:
+            QTimer.singleShot(1000, wait_px)
+    if os.environ.get("BENCH_WAIT_PROXY"):
+        QTimer.singleShot(6000, wait_px)
+    else:
+        QTimer.singleShot(6000, s2)
+    if not os.environ.get("BENCH_WAIT_PROXY"):
+        QTimer.singleShot(6000 + int(PLAY_S * 1000), s3)
+        QTimer.singleShot(6000 + int(PLAY_S * 1000) + 8000, app.quit)
     return orig()
 
 
