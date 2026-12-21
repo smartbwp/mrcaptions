@@ -4131,6 +4131,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
             "NEW": ("sparkle", "#3EA76A"),
             "Hits": ("chart", "#B4C0CE"),
             "Viral Shorts": ("bolt", "#3EA76A"),
+            "Animated": ("sparkle", "#F59E0B"),
         }
         self.tpl_open = bool(getattr(self, "settings", {}).get("captions_templates_expanded", True))
         self.side_keys = ["auto", "_tpl", "Favorites", "All"] + templates.CATEGORIES
@@ -4188,6 +4189,9 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
             if it is not None and not getattr(self, "_filling_grid", False) else None)
         self.grid.setContextMenuPolicy(Qt.CustomContextMenu)
         self.grid.customContextMenuRequested.connect(self._grid_menu)
+        from .tpl_hover import TemplateHover  # "Animated" templates play while the mouse is over them
+        self._tpl_hover = TemplateHover(self.grid, self._tpl_still_icon, self.font_opts,
+                                        lambda tid: tid in self.favorites())
         gv.addWidget(self.grid, 1)
         # Template Details & Sound Effect Sync bar
         td = QFrame()
@@ -5623,10 +5627,19 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
             ("scale", "Word Scale"),
             ("underline", "Underline Highlight"),
             ("box", "Background Highlight"),
+            ("glide", "Sliding Highlight"),
         ):
             self.hi_anim_in.addItem(hnm, hk)
         self.hi_anim_in.currentIndexChanged.connect(lambda _i: self.set_opt("hi_anim", self.hi_anim_in.currentData()))
         sv.addRow("Highlight Anim", self.hi_anim_in)
+
+        self.word_in_in = QComboBox()  # each word comes in with this motion when it is spoken
+        for wk, wnm in (("none", "None"), ("pop", "Pop"), ("rise", "Rise"), ("drop", "Drop"), ("fade", "Fade"),
+                        ("spin", "Spin"), ("stretch", "Stretch"), ("slam", "Slam"), ("slide", "Slide"),
+                        ("flip", "Flip"), ("glitch", "Glitch")):
+            self.word_in_in.addItem(wnm, wk)
+        self.word_in_in.currentIndexChanged.connect(lambda _i: self.set_opt("word_in", self.word_in_in.currentData()))
+        sv.addRow("Word Entrance", self.word_in_in)
 
         self.hi_scale_in = QSlider(Qt.Horizontal)
         self.hi_scale_in.setRange(100, 160)
@@ -7786,6 +7799,8 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
             from .usage_tracker import USAGE
             sm = self.tpl_sort_box.currentData() if hasattr(self, "tpl_sort_box") else "most_used"
             items = USAGE.sort_items("caption", items, lambda t: t["id"], lambda t: t["name"], sm, self.favorites())
+        if hasattr(self, "_tpl_hover"):
+            self._tpl_hover.stop()
         self.grid.clear()
         dpr = self.devicePixelRatioF()
         for t in items:
@@ -7805,6 +7820,16 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
 
     def font_opts(self):
         return {k: self.opts[k] for k in ("font_ar", "font_hi") if k in self.opts}
+
+    def _tpl_still_icon(self, it):
+        tid = it.data(Qt.UserRole)
+        fav = tid in self.favorites()
+        key = (tid, fav, json.dumps(self.font_opts()))
+        pm = self._thumb_cache.get(key)
+        if pm is None:
+            pm = template_thumb(templates.get(tid), self.font_opts(), fav=fav, dpr=self.devicePixelRatioF())
+            self._thumb_cache[key] = pm
+        return QIcon(pm)
 
     def _grid_menu(self, pos):
         it = self.grid.itemAt(pos)
@@ -8197,6 +8222,9 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
             self.bold_in.setChecked(bool(st.get("bold", True)))
             self.italic_in.setChecked(bool(st.get("italic", False)))
             self.hi_anim_in.setCurrentIndex(max(0, self.hi_anim_in.findData(st.get("hi_anim", "instant"))))
+            self.word_in_in.blockSignals(True)
+            self.word_in_in.setCurrentIndex(max(0, self.word_in_in.findData(st.get("word_in") or "none")))
+            self.word_in_in.blockSignals(False)
             self.hi_scale_in.setValue(int(round(float(st.get("hi_scale", 1.0)) * 100)))
             self.ls_in.setValue(int(round(float(st.get("letter_spacing", 0.0)) * 10)))
             self.ws_in.setValue(int(round(float(st.get("word_spacing", 1.0)) * 100)))
@@ -8225,6 +8253,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
             "emoji_pos", "emoji_size", "emoji_anim", "emoji_exit", "emoji_loop",
         ):
             self.opts.pop(k, None)
+        self.opts.pop("word_in", None)  # Word Entrance (Style panel)
         self.settings["opts"] = self.opts
         save_settings(self.settings)
         self._sync_style_panel()

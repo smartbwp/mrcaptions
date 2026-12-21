@@ -35,6 +35,7 @@ T = {
     "favorites": "Favorit",
     "all": "Semua",
     "Trending": "Trending",
+    "Animated": "Animasi",
     "Podcast": "Podcast / Shorts",
     "NEW": "BARU",
     "Viral": "Shorts viral",

@@ -1321,8 +1321,9 @@ def tf_image(img, c, cache=None, src_t=None):
     return out
 
 
-def template_thumb(tpl, opts, w=150, h=96, fav=False, dpr=1.0):
-    """Small preview card for the template grid (CapCut-like)."""
+def template_thumb(tpl, opts, w=150, h=96, fav=False, dpr=1.0, at=None):
+    """Small preview card for the template grid (CapCut-like). at = the moment of the sample caption to draw
+    (seconds; the grid plays the "Animated" templates on hover with it)."""
     W, H = 640, 410
     img = QImage(int(w * dpr), int(h * dpr), QImage.Format_ARGB32_Premultiplied)
     img.setDevicePixelRatio(dpr)
@@ -1348,7 +1349,7 @@ def template_thumb(tpl, opts, w=150, h=96, fav=False, dpr=1.0):
         st["size"] = st["size"] * 2.15
         p.save()
         p.scale(w / W, h / H)
-        draw_caption(p, st, cap, 0.35 if len(words) == 1 else 0.75, W, H)
+        draw_caption(p, st, cap, (0.35 if len(words) == 1 else 0.75) if at is None else at, W, H)
         p.restore()
     else:
         sample = tpl.get("sample") or "The quick brown fox"
@@ -1364,7 +1365,10 @@ def template_thumb(tpl, opts, w=150, h=96, fav=False, dpr=1.0):
         t = 0.75 + (0.6 if st["mode"] == "karaoke" else 0.0)
         if st["mode"] == "reveal":
             t = 1.25
-        draw_caption(p, st, cap, t + 0.3, W, H)
+        t += 0.3
+        if "Animated" in (tpl.get("cats") or ()):
+            t = len(words) * 0.5 + 0.25  # every word in and settled, before the caption leaves
+        draw_caption(p, st, cap, t if at is None else at, W, H)
         p.restore()
     # Subtle capability indicator pill (bottom-left) from template metadata
     from .templates import template_badges
@@ -1378,7 +1382,7 @@ def template_thumb(tpl, opts, w=150, h=96, fav=False, dpr=1.0):
         bw = min(w - 14, QFontMetricsF(bf).horizontalAdvance(btxt) + 10)
         br = QRectF(5, h - 17, bw, 13)
         is_em = "Emoji" in btxt
-        is_wh = "Word" in btxt or "Kinetic" in btxt
+        is_wh = "Word" in btxt or "Kinetic" in btxt or btxt == "Animated"
         p.setPen(QPen(QColor("#3BA166" if is_em else ("#12DCEB" if is_wh else "#475569")), 0.8))
         p.setBrush(QColor(8, 22, 16, 210) if is_em else (QColor(8, 24, 32, 210) if is_wh else QColor(18, 22, 28, 200)))
         p.drawRoundedRect(br, 4.0, 4.0)

@@ -35,6 +35,7 @@ T = {
     "favorites": "Favoriler",
     "all": "Tümü",
     "Trending": "Trend",
+    "Animated": "Animasyonlu",
     "Podcast": "Podcast / Shorts",
     "NEW": "YENİ",
     "Viral": "Viral Shorts",

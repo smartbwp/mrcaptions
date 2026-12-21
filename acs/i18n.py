@@ -111,6 +111,7 @@ S = {
     "favorites": ("Favorites", "پسندیدہ", "पसंदीदा"),
     "all": ("All", "سب", "सभी"),
     "Trending": ("Trending", "ٹرینڈنگ", "ट्रेंडिंग"),
+    "Animated": ("Animated", "اینیمیٹڈ", "एनिमेटेड"),
     "Podcast": ("Podcast / Shorts", "پوڈکاسٹ / شارٹس", "पॉडकास्ट / शॉर्ट्स"),
     "NEW": ("NEW", "نئے", "नए"),
     "Viral": ("Viral Shorts", "وائرل شارٹس", "वायरल शॉर्ट्स"),

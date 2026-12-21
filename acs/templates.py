@@ -11,12 +11,18 @@ Keys:
   fill_alpha 0..1 text fill opacity (0 = outline only, "monoline")
   mode      line | word (highlight the spoken word) | karaoke (fill as spoken) | single (one word at a time)
             | reveal (words appear one by one)
-  anim      none | pop | bounce | fade | slide | zoom
+  anim      none | pop | bounce | fade | slide | zoom | slam | flicker | reveal_up | jitter | wave
+            (how the whole caption comes in; jitter and wave keep moving)
+  word_in   none | pop | rise | drop | fade | spin | stretch | slam | slide | flip | glitch
+            each word comes in with its own motion when it is spoken (words not spoken yet are hidden)
+  word_loop none | wave | float   words keep moving gently while the caption is on screen
+  anim_out  none | fade | drop | rise | shrink   how the caption leaves (when there is a gap before the next one)
   hi_scale  scale of the spoken word (word mode)
   pos       bottom | middle | top
   font_ar / font_hi  optional Urdu-Arabic / Devanagari font for this template
   kw_color  colour of the key words (marked with "Highlight key words")
   hi_box    word mode: a rounded pill in this colour behind the spoken word (hi = the word's colour on it)
+  hi_anim   instant | smooth | pop | scale | underline | box | glide (the pill slides from word to word)
   skew      lean the letters (-0.16 = a bold italic look for fonts without italics, like Anton)
 """
 import json
@@ -24,7 +30,7 @@ import os
 
 from .paths import ROOT
 
-CATEGORIES = ["Mine", "Trending", "With Sound", "Cinematic", "Documentary", "Gaming", "Meme",
+CATEGORIES = ["Mine", "Animated", "Trending", "With Sound", "Cinematic", "Documentary", "Gaming", "Meme",
               "NEW", "Hits", "Viral", "Podcast", "Classic", "Word", "Glow", "Lyrics", "Basic", "Aesthetic",
               "Monoline", "Urdu/Hindi", "Recently Used"]
 
@@ -37,7 +43,7 @@ DEFAULT = dict(font="Noto Sans", size=0.065, bold=True, italic=False, upper=Fals
                emoji_anim_dur=0.28, emoji_anim_speed=1.0, emoji_anim_delay=0.0, emoji_anim_intensity=1.0,
                emoji_anim_ease="ease_out", emoji_anim_loop=True, emoji_x=0.5, emoji_y=0.5,
                letter_spacing=0.0, word_spacing=1.0, line_spacing=0.08, max_words_line=0, max_lines=0,
-               cap_width=0.88, sfx=None)
+               cap_width=0.88, sfx=None, word_in="none", word_loop="none", anim_out="none")
 
 _T = []
 
@@ -389,6 +395,45 @@ T("rem_beast_pro", "Beast Pro", ["Trending", "Hits", "Word", "Gaming"], font="Lu
   size=0.082, mode="word", hi_anim="scale", anim="bounce", hi_scale=1.22, color="#FFFFFF", hi="#FFE600",
   ow=0.16, shadow="#000000", sd=0.07, sa=0.92, sample="BEAST MODE ON")
 
+# ---------------- Animated (one-click motion templates: every word moves in as it is spoken) ----------------
+A = ["Animated", "NEW"]
+T("anim_pop_words", "Pop Words", A + ["Trending", "Word"], font="Montserrat", upper=True, size=0.076, mode="word",
+  word_in="pop", hi="#FFE600", ow=0.14, shadow="#000000", sd=0.06, sa=0.7, anim_out="fade", sfx="pop",
+  sample="Every word pops")
+T("anim_rise_up", "Rise Up", A + ["Aesthetic"], font="Poppins", size=0.068, mode="word", word_in="rise",
+  hi="#7DF9FF", ow=0.08, shadow="#000000", sd=0.05, sa=0.6, anim_out="rise", sample="Words rise up softly")
+T("anim_drop_in", "Drop In", A + ["Viral", "Gaming"], font="Luckiest Guy", upper=True, size=0.082, mode="word",
+  word_in="drop", hi="#FF9F1C", ow=0.16, shadow="#000000", sd=0.07, sa=0.9, anim_out="drop", sample="Drop it in")
+T("anim_slam", "Slam", A + ["Viral", "Hits", "With Sound"], font="Anton", upper=True, mode="single", anim="slam",
+  size=0.115, color="#FFFFFF", ow=0.10, shadow="#000000", sd=0.06, sa=0.85, pos="middle", sfx="impact",
+  sample="Slam")
+T("anim_glide_pill", "Glide Pill", A + ["Word", "Podcast"], font="Poppins", size=0.064, mode="word",
+  hi_anim="glide", hi="#FFFFFF", hi_box="#6D4AFF", ow=0.0, shadow="#000000", sd=0.04, sa=0.7,
+  sample="The pill follows you")
+T("anim_lime_glide", "Lime Glide", A + ["Word", "Trending"], font="Montserrat", upper=True, size=0.07, mode="word",
+  hi_anim="glide", hi="#0B0B0B", hi_box="#B6FF3B", ow=0.12, word_in="fade", sample="Glide word to word")
+T("anim_story_fade", "Story Fade", A + ["Cinematic", "Documentary"], font="Playfair Display", italic=True,
+  size=0.064, mode="reveal", word_in="fade", ow=0.0, shadow="#000000", sd=0.05, sa=0.85, anim_out="fade",
+  sample="Once upon a time")
+T("anim_spin_in", "Spin In", A + ["Meme"], font="Bangers", upper=True, size=0.085, mode="word", word_in="spin",
+  hi="#FF4FD8", ow=0.14, shadow="#000000", sd=0.06, sa=0.8, sample="Spin every word")
+T("anim_stretch", "Stretch Bounce", A + ["Viral", "Meme"], font="Bebas Neue", upper=True, size=0.09, mode="word",
+  word_in="stretch", hi="#C6FF00", ow=0.12, shadow="#000000", sd=0.06, sa=0.8, sample="Squash and stretch")
+T("anim_slide_box", "Slide Box", A + ["Basic", "Podcast"], font="Oswald", upper=True, size=0.064, mode="word",
+  word_in="slide", hi="#FFD400", box="#000000", ba=0.82, ow=0.0, anim_out="shrink", sample="Slide in clean")
+T("anim_flip_up", "Flip Up", A + ["Word"], font="Teko", upper=True, size=0.09, mode="word", word_in="flip",
+  hi="#38BDF8", ow=0.12, shadow="#000000", sd=0.05, sa=0.8, sample="Flip every word")
+T("anim_glitch", "Glitch", A + ["Gaming", "Trending"], font="Roboto Mono", upper=True, size=0.07, mode="word",
+  word_in="glitch", hi="#FFFFFF", color="#D7FFE9", ow=0.08, shadow="#000000", sd=0.05, sa=0.8,
+  sample="System glitch")
+T("anim_neon_flicker", "Neon Flicker", A + ["Glow", "Cinematic"], font="Teko", upper=True, size=0.09, mode="word",
+  anim="flicker", hi="#FFFFFF", color="#FF6BD5", glow="#FF2FB9", gw=0.42, ow=0.04, outline="#3B0030",
+  anim_out="fade", sample="Neon lights on")
+T("anim_wave_words", "Wave Words", A + ["Aesthetic", "Lyrics"], font="Lobster", bold=False, size=0.075, mode="word",
+  word_loop="wave", hi="#FFD166", ow=0.10, shadow="#000000", sd=0.05, sa=0.7, sample="Ride the wave")
+T("anim_float", "Float", A + ["Aesthetic"], font="Pacifico", bold=False, size=0.07, mode="reveal", word_in="rise",
+  word_loop="float", ow=0.08, shadow="#000000", sd=0.05, sa=0.7, anim_out="fade", sample="Floating thoughts")
+
 
 def _user_file():
     from .paths import USERDATA
@@ -495,6 +540,10 @@ def template_metadata(t: dict) -> dict:
     sync_mode = "word" if mode in ("word", "karaoke", "single", "reveal") else "phrase"
     cats = set(t.get("cats") or [])
     badges: list[str] = []
+    moving = (str(t.get("word_in") or "none") != "none" or str(t.get("word_loop") or "none") != "none"
+              or str(t.get("anim_out") or "none") != "none" or t.get("hi_anim") == "glide")
+    if moving or "Animated" in cats:
+        badges.append("Animated")
     if emoji_on:
         badges.append("Animated Emoji" if emoji_mode == "animated" else "Emoji")
     if word_hi and emoji_mode == "animated":
