@@ -537,8 +537,18 @@ def view_transform(items, t: float, W: int, H: int):
     return 0.0, 0.0, 1.0
 
 
-def apply_frame_ops_bgr(arr_bgr_f32: np.ndarray, items, t: float) -> np.ndarray:
-    """Apply all active pixel/optical/camera effects in timeline order on float32 BGR array."""
+# Effects that sample the picture many times per pixel (blurs along a path). While the player plays they run on a
+# smaller picture and with fewer samples, so a frame takes about as long as the other effects and the PC keeps up;
+# a paused frame and the export use the full quality.
+HEAVY_PREVIEW = frozenset({"spin_blur", "radial_blur", "motion_blur", "zoom_blur", "directional_blur"})
+PLAYING_MAX_H = 360   # frame_image with max_h at or below this is a playing preview
+HEAVY_PLAYING_H = 200
+HEAVY_PAUSED_H = 360   # a blurred still needs no more (540 took ~0.6 s a frame on a 4-core PC)
+
+
+def apply_frame_ops_bgr(arr_bgr_f32: np.ndarray, items, t: float, fast: bool = False) -> np.ndarray:
+    """Apply all active pixel/optical/camera effects in timeline order on float32 BGR array.
+    fast: a playing preview (multi-sample effects use their Low quality)."""
     cur = arr_bgr_f32
     for e in sorted(active(items, t), key=lambda x: (x.get("lane") if x.get("lane") is not None else 0, float(x.get("start", 0.0)))):
         fid = resolve_id(e.get("fx", ""))
@@ -549,6 +559,8 @@ def apply_frame_ops_bgr(arr_bgr_f32: np.ndarray, items, t: float) -> np.ndarray:
         if k <= 0.001:
             continue
         par = resolve_params(e)
+        if fast and fid in HEAVY_PREVIEW and "quality" in par:
+            par = dict(par, quality="Low")
         lt = max(0.0, float(t) - float(e.get("start", 0.0)))
         cur = fn(cur, k, par, float(t), lt, e.get("id") or fid)
     return cur
@@ -599,6 +611,9 @@ def frame_image(img: QImage, items, t: float, max_h: int = 0):
     if not act or img is None or img.isNull():
         return img
     work_im = img
+    fast = bool(max_h) and 0 < max_h <= PLAYING_MAX_H
+    if max_h and max_h > 0 and any(resolve_id(e.get("fx", "")) in HEAVY_PREVIEW for e in act):
+        max_h = min(max_h, HEAVY_PLAYING_H if fast else HEAVY_PAUSED_H)
     if max_h and max_h > 0 and work_im.height() > max_h:
         work_im = work_im.scaledToHeight(int(max_h), Qt.FastTransformation)
     im = work_im if work_im.format() == QImage.Format_RGB32 else work_im.convertToFormat(QImage.Format_RGB32)
@@ -606,7 +621,7 @@ def frame_image(img: QImage, items, t: float, max_h: int = 0):
     stride = im.bytesPerLine() // 4
     raw_view = np.frombuffer(im.constBits(), np.uint8, count=im.sizeInBytes()).reshape(h, stride, 4)
     bgr_f = raw_view[:, :w, :3].astype(np.float32)
-    out_f = apply_frame_ops_bgr(bgr_f, act, t)
+    out_f = apply_frame_ops_bgr(bgr_f, act, t, fast=fast)
     np.clip(out_f, 0.0, 255.0, out=out_f)
     out_img = QImage(w, h, QImage.Format_RGB32)
     out_stride = out_img.bytesPerLine() // 4

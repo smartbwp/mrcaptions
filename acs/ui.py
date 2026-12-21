@@ -7976,6 +7976,20 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
         if not (0 <= clip_idx < len(lst)):
             return
         clip = lst[clip_idx]
+        if fid == "__none__":  # the "None" card dropped on a clip: that clip has no effects any more
+            if not clip.get("fx"):
+                return
+            self.push_undo()
+            clip["fx"] = []
+            self.__dict__.get("_vt_fx", {}).pop(id(clip), None)
+            self.view._clip_fx_cache = (None, None)
+            self.view.vlayers = self._vt_layers(self._t)
+            self.view.update()
+            self.tl.update()
+            if hasattr(self, "autosave_soon"):
+                self.autosave_soon()
+            self.status.setText("✔ No effect on this clip")
+            return
         cfid = FX.resolve_id(fid)
         if cfid not in FX.OPS.RENDERERS and FX.has_draw({"fx": cfid}):
             return self.fx_add(fid)
@@ -11312,12 +11326,17 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
             snap = dict(c)
             snap["adj"] = dict(c.get("adj") or {})
             snap["fx"] = [dict(e) for e in (c.get("fx") or []) if isinstance(e, dict)]
-        has_fx = bool(getattr(self.view, "fx_items", None))
+        from . import fx as FX
+        fxs = getattr(self.view, "fx_items", None) or []
+        has_fx = bool([e for e in FX.active(fxs, self._t) if FX.resolve_id(e.get("fx", "")) in FX.OPS.RENDERERS
+                       and FX.affects_v1(e)]) if fxs else False  # as the player asks for it (VideoView.paintEvent)
         params = self.view.base_params(has_fx)
         playing, src = self._playing, self.player_src
         sig = main_sig(c, playing)
-        # only the plain path is done on the worker: transitions and timeline effects keep the UI-thread path
-        do_proc = c is not None and not has_fx
+        # the clip's own crop / effects / colour are done here too when timeline effects are on: they used to
+        # run on the UI thread then, and a heavy clip effect froze the player (timeline effects run after this,
+        # on the picture made here; transitions still use the UI-thread path, which checks the frame first)
+        do_proc = c is not None
 
         box = [fr]  # the decoder frame is let go right after the conversion
 

@@ -103,7 +103,7 @@ class VoiceFxMixin:
         v.addLayout(g)
         self.vf_all = QPushButton(_t("vfx_all", "Use on all voice clips"))
         self.vf_all.setToolTip(_t("vfx_all_tip", "Every clip with a voice gets these settings (music is left alone)."))
-        self.vf_reset = QPushButton(_t("vfx_reset", "Original voice"))
+        self.vf_reset = QPushButton(_t("vfx_reset", "None (original voice)"))
         row = QHBoxLayout()
         row.addWidget(self.vf_all, 1)
         row.addWidget(self.vf_reset)

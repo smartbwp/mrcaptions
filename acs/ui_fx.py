@@ -49,7 +49,13 @@ from .usage_tracker import SORT_OPTIONS, USAGE
 from .paths import ASSETS
 
 
+NONE_ID = "__none__"  # the "None" card: no effect (takes effects away)
+
+
 def fx_name(fid: str) -> str:
+    if fid == NONE_ID:
+        t = tr("fx_none_card")
+        return t if t != "fx_none_card" else "None (no effect)"
     cfid = FX.resolve_id(fid)
     t = tr("fx_" + cfid)
     if t != "fx_" + cfid:
@@ -607,6 +613,14 @@ class FxMixin:
         self.fx_grid._stop(emit_clear=True)
         cur_fid = self.fx_grid.currentItem().data(Qt.UserRole) if self.fx_grid.currentItem() is not None else None
         self.fx_grid.clear()
+        ql_ = q.strip().lower()
+        if cat not in ("favorites", "recent") and not fav_only and (not ql_ or ql_ in "none no effect"):
+            it = QListWidgetItem(self.fx_grid._still(NONE_ID), fx_name(NONE_ID))
+            it.setData(Qt.UserRole, NONE_ID)
+            it.setData(Qt.UserRole + 2, False)
+            it.setToolTip("No effect: click to take away the selected effect, or the effects at the playhead "
+                          "(drop it on a clip to clear that clip's effects)")
+            self.fx_grid.addItem(it)
         for d in defs:
             fid = d["id"]
             it = QListWidgetItem(self.fx_grid._still(fid), fx_name(fid))
@@ -630,6 +644,8 @@ class FxMixin:
     def fx_add(self, fid: str, start: float = None, dur: float = None):
         if not self.clips and not self.aclips:
             return
+        if fid == NONE_ID:
+            return self.fx_none()
         cfid = FX.resolve_id(fid)
         meta = FX.get_meta(cfid) or FX.FX_DEFS[0]
         self.push_undo()
@@ -669,6 +685,35 @@ class FxMixin:
         self.status.setText("✔ %s: %s" % (tr("fx_added"), fx_name(cfid)))
         USAGE.record("effect", cfid)
         self._fx_populate_grid()
+
+    def fx_none(self):
+        """The "None" card: no effect. Takes away the selected effect, or else every effect at the playhead and the
+        selected clip's own effects (one undo step)."""
+        items = self.fx_items()
+        e = self._fx_cur()
+        gone = [e] if e is not None else list(FX.active(items, self.cur_t()))
+        c = self._sel_clip() if hasattr(self, "_sel_clip") else None
+        clip_fx = len(c.get("fx") or []) if (e is None and c is not None) else 0
+        if not gone and not clip_fx:
+            self.status.setText("No effect here to take away")
+            return
+        self.push_undo()
+        for x in gone:
+            if x in items:
+                items.remove(x)
+        if clip_fx:
+            c["fx"] = []
+            self.__dict__.get("_vt_fx", {}).pop(id(c), None)
+            self.view._clip_fx_cache = (None, None)
+            self.view.vlayers = self._vt_layers(self._t)
+        if hasattr(self, "tl") and getattr(self.tl, "isel", None) and self.tl.isel[1] in gone:
+            self.tl.isel = None
+        if not any(FX.resolve_id(x.get("fx", "")).startswith("spec_") for x in items):
+            from . import audio_spectrum as AS
+            AS.clear_cache()
+        self.fx_refresh(seek_to=False)
+        n = len(gone) + clip_fx
+        self.status.setText("✔ No effect (%d taken away)" % n)
 
     def fx_refresh(self, select=None, seek_to=True):
         items = self.fx_items()
