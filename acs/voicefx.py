@@ -30,7 +30,7 @@ SR = 48000
 # key: (English name, pitch semitones, formant %, bass dB, treble dB, effect)
 # Natural modes first: small, matched pitch + formant moves sound like another person, not an effect.
 MODES = [
-    ("off", "Original voice", 0.0, 0.0, 0.0, 0.0, "none"),
+    ("off", "None (original voice)", 0.0, 0.0, 0.0, 0.0, "none"),
     ("deeper", "Deeper (natural)", -2.5, -6.0, 1.5, -1.0, "none"),
     ("lighter", "Lighter (natural)", 2.5, 5.0, -1.0, 1.0, "none"),
     ("heavy", "Heavy man", -4.5, -10.0, 3.0, -1.5, "none"),
@@ -51,7 +51,7 @@ NATURAL = ("deeper", "lighter", "heavy", "soft", "older", "younger")
 # serious; a little higher, brighter and more compressed (punchier) voice reads energetic. Real acting (how the
 # pitch rises and falls, where the pauses are) is in the recording itself and is not changed here.
 EMOTIONS = [
-    ("none", "Neutral", 0.0, 0.0, 0.0, 0.0, 0.0),
+    ("none", "None (neutral)", 0.0, 0.0, 0.0, 0.0, 0.0),
     ("calm", "Calm", -0.5, 1.0, -2.0, -2.0, -0.4),
     ("warm", "Warm", -0.3, 3.0, -1.5, 0.0, 0.0),
     ("serious", "Serious", -1.0, 2.0, 0.0, 1.5, 0.3),

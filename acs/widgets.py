@@ -233,7 +233,8 @@ class VideoView(_VideoViewBase):
             self._fx_cache.move_to_end(cache_key)
             self._fx_last_img = cached
             return cached
-        if (self.playing or n_fx >= 2) and not getattr(self, "_suppress_guides", False):
+        heavy = any(FX.resolve_id(e.get("fx", "")) in FX.HEAVY_PREVIEW for e in FX.active(fxa, self.t))
+        if (self.playing or n_fx >= 2 or heavy) and not getattr(self, "_suppress_guides", False):
             self._ensure_fx_worker().submit(img, fxa, self.t, cache_key, max_h)
             if self._fx_last_img is not None and not self._fx_last_img.isNull():
                 return self._fx_last_img

@@ -14,7 +14,7 @@ SR = 48000
 NOTES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
 SCALES = {"major": (0, 2, 4, 5, 7, 9, 11), "minor": (0, 2, 3, 5, 7, 8, 10), "chromatic": tuple(range(12))}
 # key: (English name, retune time ms, amount 0..1)
-PRESETS = [("off", "Off", 0, 0.0), ("natural", "Natural (subtle)", 120.0, 0.6),
+PRESETS = [("off", "None", 0, 0.0), ("natural", "Natural (subtle)", 120.0, 0.6),
            ("medium", "Medium", 45.0, 0.9), ("hard", "Hard (robotic)", 0.0, 1.0)]
 PRESET_KEYS = [p[0] for p in PRESETS]
 _MAJ = np.array([6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88])
