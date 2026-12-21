@@ -19,7 +19,12 @@ V_ROWS = [("pitch", "vfx_pitch", -12, 12, 2, " st"), ("formant", "vfx_formant", 
           ("presence", "vfx_presence", -12, 12, 2, " dB"), ("energy", "vfx_energy", -1, 1, 100, "")]
 
 
+PREVIEW_LEN = 10.0  # seconds made first, from the playhead, so the new voice is heard at once
+PREVIEW_MIN = 16.0  # clips shorter than this are made whole straight away (that is quick)
+
+
 class _VBridge(QObject):
+    preview = Signal(object)
     progress = Signal(float)
     done = Signal(object)
     failed = Signal(str)
@@ -283,7 +288,11 @@ class VoiceFxMixin:
         if not work:
             return
         self._vf_pending = {aid for aid, _p, _pl in work}
+        prev = self._vf_preview_plan(work, folder)
+        for aid, *_r in work:  # an older preview of these clips no longer matches the settings
+            self._vf_prev_drop(aid)
         br = _VBridge()
+        br.preview.connect(self._vf_preview_ready)
         br.progress.connect(lambda f: self.vf_prog.setValue(int(f * 100)))
         br.done.connect(self._vf_done)
         br.failed.connect(self._vf_failed)
@@ -295,6 +304,14 @@ class VoiceFxMixin:
         def job():
             from . import media
             out = []
+            if prev is not None:  # the part at the playhead first, so it can be heard while the rest is made
+                aid, p, src, start, at, ln, pf = prev
+                try:
+                    if not os.path.exists(pf):
+                        VF.render(src, pf, start + at, ln, p, ff, nowin=NOWIN)
+                    br.preview.emit(dict(aid=aid, src=pf, at=at, len=ln, base_src=src, base=start, sig=os.path.basename(pf)))
+                except Exception:
+                    pass  # the whole render below still runs (and says what went wrong)
             for n, (aid, p, (src, start, length, f)) in enumerate(work):
                 inf = {}
                 if not os.path.exists(f):
@@ -311,6 +328,48 @@ class VoiceFxMixin:
             except Exception as e:  # shown in the box, the clip keeps its sound
                 br.failed.emit(str(e) or type(e).__name__)
         threading.Thread(target=wrap, daemon=True).start()
+
+    # ------------------------------------------------------------------ hearing it at once
+    def _vf_preview_plan(self, work, folder):
+        """The part of one long clip to make first: from the playhead (or the clip's start when the playhead is
+        not on it), PREVIEW_LEN seconds. None for short clips (their whole render is quick) or a ready file."""
+        from . import sequence as Q
+        t = getattr(self, "_t", 0.0)
+        best = None
+        for aid, p, (src, start, length, f) in work:
+            if length < PREVIEW_MIN or os.path.exists(f):
+                continue
+            a = next((x for x in self.aclips if x.get("id") == aid), None)
+            if a is None:
+                continue
+            on = a["start"] <= t < a["start"] + Q.dur(a)
+            if best is not None and not on:
+                continue
+            at = max(0.0, (t - a["start"]) * Q.speed(a)) if on else 0.0
+            at = max(0.0, min(at - 0.5, length - PREVIEW_LEN))  # a little before the playhead
+            ln = min(PREVIEW_LEN, length - at)
+            name = "vprev_%s_%s_%d.wav" % (aid, os.path.basename(f)[:-4].rsplit("_", 1)[-1], int(at * 1000))
+            best = (aid, p, src, start, at, ln, os.path.join(folder, name))
+            if on:
+                break
+        return best
+
+    def _vf_preview_ready(self, pv):
+        if pv["aid"] not in getattr(self, "_vf_pending", set()):
+            return  # that render was replaced or ended meanwhile
+        self.__dict__.setdefault("_vf_prev", {})[pv["aid"]] = pv
+        if hasattr(self, "_sync_audio_track"):
+            self._sync_audio_track(force=True)  # heard now if the playhead is in that part
+
+    def _vf_prev_drop(self, aid):
+        pv = self.__dict__.setdefault("_vf_prev", {}).pop(aid, None)
+        if pv is not None:
+            def rm(f=pv["src"]):
+                try:
+                    os.remove(f)
+                except OSError:
+                    pass  # a player still holds it open: it stays in the project's audio folder
+            QTimer.singleShot(4000, rm)  # after the players moved on to the whole file
 
     def _vf_done(self, res):
         self._vf_job = None
@@ -329,6 +388,8 @@ class VoiceFxMixin:
                 continue  # the clip was trimmed or split meanwhile: the next change renders it again
             VF.apply_rendered(a, p, src, start, f, info)
             n += 1
+        for aid, *_r in res:
+            self._vf_prev_drop(aid)
         if n:
             self._seq_changed(keep_player=True)
         msg = "✔ " + _t("vfx_done", "Voice changed") + (" (%d)" % n if n > 1 else "")
@@ -340,6 +401,8 @@ class VoiceFxMixin:
             self._vf_run(again)
 
     def _vf_failed(self, msg):
+        for aid in list(getattr(self, "_vf_pending", set())):
+            self._vf_prev_drop(aid)
         self._vf_job = None
         self._vf_pending = set()
         self.vf_prog.hide()

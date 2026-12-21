@@ -5267,10 +5267,8 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
         # Apply playback rate immediately to main player, external audio player, and all video-track players
         main_clip_sp = Q.speed(self.clips[self.cur_i]) if 0 <= getattr(self, "cur_i", -1) < len(self.clips) else 1.0
         self.player.setPlaybackRate(main_clip_sp * self._preview_speed)
-        ea = self._active_ext_audio(self._t) if hasattr(self, "_active_ext_audio") else None
-        ap_sp = (Q.speed(ea) if ea is not None else 1.0) * self._preview_speed
         if hasattr(self, "aplayer"):
-            self.aplayer.setPlaybackRate(ap_sp)
+            self._ext_set_rate(lambda a: (Q.speed(a) if a is not None else 1.0) * self._preview_speed)
         for pl in getattr(self, "_vt_players", {}).values():
             try:
                 mp = pl.get("player")
@@ -6836,7 +6834,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
         try:
             self._play_wanted = False
             self.player.pause()
-            self.aplayer.pause()
+            self._ext_pause_all()
             self.tl.clear_marks()
             self.clips, self.aclips, self.caps = e["clips"], e["aclips"], e["caps"]
             self.ov = e["ov"]
@@ -10131,7 +10129,8 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
         """While recording the timeline plays (silent, so the speakers do not get into the microphone)."""
         self._rec_mute = True
         self.audio.setVolume(0.0)
-        self.aout.setVolume(0.0)
+        for s_ in self._ext_slots():
+            s_["out"].setVolume(0.0)
         if self.clips and not self._playing:
             self.toggle_play()
 
@@ -11555,7 +11554,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
         self._play_wanted = False
         self.view.playing = False
         self.player.pause()
-        self.aplayer.pause()
+        self._ext_pause_all()
         self._set_play_icon(False)
         self.tick.stop()
         self._t = self.duration()
@@ -11592,7 +11591,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
             self.view.playing = False
             self._gap = None
             self.player.pause()
-            self.aplayer.pause()
+            self._ext_pause_all()
             self.tick.stop()
             self._set_play_icon(False)
             self._on_tick(self._t)
@@ -11690,71 +11689,182 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
 
     def _active_ext_audio(self, t):
         a = None
-        for x in self.aclips:
-            if x.get("sfx") or x.get("vt") or x.get("off"):
-                continue
-            if x["start"] <= t < x["start"] + Q.dur(x):
-                a = x
+        for x in self._ext_audio_at(t):
+            a = x
         return a
 
-    def _on_aplayer_status(self, st):
-        if st in (QMediaPlayer.LoadedMedia, QMediaPlayer.BufferedMedia) and getattr(self, "_aplayer_pending", None) is not None:
+    def _ext_audio_at(self, t):
+        """Every clip of the audio track that sounds at time t (voice-over, music, detached sound ...): they all
+        play together, as in the export."""
+        return [x for x in self.aclips if not (x.get("sfx") or x.get("vt") or x.get("off"))
+                and x["start"] <= t < x["start"] + Q.dur(x)]
+
+    # ---- audio-track players: one per clip that sounds at the same time (slot 0 is self.aplayer)
+    def _ext_slots(self):
+        sl = self.__dict__.get("_ext_slot_list")
+        if sl is None:
+            sl = self._ext_slot_list = [{"player": self.aplayer, "out": self.aout, "src": None, "pending": None,
+                                         "last_seek": 0.0, "clip": None}]
+        return sl
+
+    def _ext_new_slot(self):
+        mp, out = QMediaPlayer(self), QAudioOutput(self)
+        mp.setAudioOutput(out)
+        s = {"player": mp, "out": out, "src": None, "pending": None, "last_seek": 0.0, "clip": None}
+        mp.mediaStatusChanged.connect(lambda st, s=s: self._ext_status(s, st))
+        self._ext_slots().append(s)
+        return s
+
+    def _ext_pause_all(self, stop=False, unload=False):
+        for s in self._ext_slots():
+            if stop:
+                s["player"].stop()
+            elif s["player"].playbackState() == QMediaPlayer.PlayingState:
+                s["player"].pause()
+            if unload:
+                s["player"].setSource(QUrl())
+                s["src"], s["pending"], s["clip"] = None, None, None
+        if unload or stop:
+            self.aplayer_src = None
+            self._aplayer_pending = None
+
+    def _ext_set_rate(self, sp_of):
+        for s in self._ext_slots():
+            a = next((x for x in self.aclips if id(x) == s["clip"]), None)
+            sp = sp_of(a)
+            if abs(s["player"].playbackRate() - sp) > 1e-3:
+                s["player"].setPlaybackRate(sp)
+
+    def _ext_play_src(self, a, local):
+        """(file, position in it) that clip a plays at `local` seconds of its source part. While a new voice is
+        being made, the part around the playhead that is ready first plays from its preview file, so the change is
+        heard at once; a voice file that went missing plays the original sound and is made again."""
+        aid = a.get("id")
+        pv = (getattr(self, "_vf_prev", None) or {}).get(aid)
+        if pv is not None and pv["at"] <= local < pv["at"] + pv["len"] - 0.03:
+            from . import voicefx as _VF
+            s2, st2, _ln = _VF.source_of(a)
+            if s2 == pv["base_src"] and abs(st2 - pv["base"]) < 1e-3:
+                return pv["src"], local - pv["at"]
+        v = a.get("voice")
+        if v and v.get("src") and not os.path.exists(a["src"]) and os.path.exists(v["src"]):
+            heal = self.__dict__.setdefault("_vf_heal", set())
+            if aid not in heal and hasattr(self, "_vf_run"):
+                heal.add(aid)
+                from . import voicefx as _VF
+                QTimer.singleShot(0, lambda aid=aid, p=_VF.norm(v): self._vf_run([(aid, p)]))
+            return v["src"], float(v.get("base", 0.0)) + float(a["in"]) + local
+        return a["src"], float(a["in"]) + local
+
+    def _ext_status(self, s, st):
+        if st in (QMediaPlayer.LoadedMedia, QMediaPlayer.BufferedMedia) and s.get("pending") is not None:
             import time as _tm
-            pos, self._aplayer_pending = self._aplayer_pending, None
-            if self.aplayer.playbackState() == QMediaPlayer.StoppedState:
-                self.aplayer.pause()
-            if abs(self.aplayer.position() / 1000.0 - pos) > 0.03:
-                self.aplayer.setPosition(int(pos * 1000))
-            self._aplayer_last_seek = _tm.monotonic()
-            if self._playing:
-                if getattr(self, "_gap", None) is not None:
+            mp = s["player"]
+            pos, s["pending"] = s["pending"], None
+            if s is self._ext_slots()[0]:
+                self._aplayer_pending = None
+            if mp.playbackState() == QMediaPlayer.StoppedState:
+                mp.pause()
+            if abs(mp.position() / 1000.0 - pos) > 0.03:
+                mp.setPosition(int(pos * 1000))
+            s["last_seek"] = _tm.monotonic()
+            if self._playing and s.get("clip") is not None:
+                if getattr(self, "_gap", None) is not None and s is self._ext_slots()[0]:
                     self._gap = (_tm.monotonic(), self._t)
-                self.aplayer.play()
+                mp.play()
+
+    def _on_aplayer_status(self, st):
+        self._ext_status(self._ext_slots()[0], st)
 
     def _sync_audio_track(self, force=False):
-        """The extra audio track follows the timeline time without causing seek-buffer stutters."""
+        """The audio track follows the timeline time without causing seek-buffer stutters: every clip that sounds
+        now has its own player (a voice-over and the music are heard together)."""
         import time as _tm
         t = self._t
         self._sync_sfx(t)
-        a = self._active_ext_audio(t)
-        if a is None or not self._playing:
-            if self.aplayer.playbackState() == QMediaPlayer.PlayingState:
-                self.aplayer.pause()
-            if a is None:
-                return
-        want = a["in"] + (t - a["start"]) * Q.speed(a)
+        slots = self._ext_slots()
+        act = self._ext_audio_at(t)
+        # keep each clip on the player it already has; new clips take a free player (one with the same file first)
+        by_clip = {s["clip"]: s for s in slots if s["clip"] is not None}
+        want_ids = {id(a) for a in act}
+        free = [s for s in slots if s["clip"] not in want_ids]
+        plan = []
+        for a in act:
+            s = by_clip.get(id(a))
+            if s is None:
+                s = next((x for x in free if x["src"] == a["src"]), None) or (free[0] if free else None)
+                if s is None:
+                    s = self._ext_new_slot()
+                else:
+                    free.remove(s)
+            plan.append((a, s))
+        used = {id(s) for _a, s in plan}
+        for s in slots:
+            if id(s) not in used:
+                s["clip"] = None
+                if s["player"].playbackState() == QMediaPlayer.PlayingState:
+                    s["player"].pause()
         from . import motion as M
-        vol = 0.0 if getattr(self, "_rec_mute", False) else \
-            min(1.0, M.gain_at(a, t - a["start"], Q.dur(a))) * self._tvol(Q.track_key(a))
-        if abs(vol - self.aout.volume()) > 0.005:
-            self.aout.setVolume(vol)
-        ap_sp = Q.speed(a) * getattr(self, "_preview_speed", 1.0)
-        if abs(self.aplayer.playbackRate() - ap_sp) > 1e-3:
-            self.aplayer.setPlaybackRate(ap_sp)
-        clip_changed = (id(a) != getattr(self, "_aplayer_clip_id", None))
-        if clip_changed:
-            self._aplayer_clip_id = id(a)
-        if a["src"] != self.aplayer_src:
-            self.aplayer_src = a["src"]
-            self._aplayer_pending = want
-            self._aplayer_last_seek = _tm.monotonic()
-            self.aplayer.setSource(QUrl.fromLocalFile(a["src"]))
-            return
-        if getattr(self, "_aplayer_pending", None) is not None:
-            if force:
-                self._aplayer_pending = want
-            return
         now = _tm.monotonic()
-        drift = abs(self.aplayer.position() / 1000.0 - want)
-        last_seek = getattr(self, "_aplayer_last_seek", 0.0)
-        if (force and (drift > 0.04 or now - last_seek > 0.25)) or (clip_changed and drift > 0.12) or (drift > 0.85 and now - last_seek > 0.6):
-            self.aplayer.setPosition(int(want * 1000))
-            self._aplayer_last_seek = now
-            if getattr(self, "_gap", None) is not None:
-                self._gap = (now, t)
-        if self._playing and self.aplayer.playbackState() != QMediaPlayer.PlayingState:
-            if self.aplayer.mediaStatus() != QMediaPlayer.EndOfMedia:
-                self.aplayer.play()
+        for a, s in plan:
+            mp = s["player"]
+            if not self._playing and mp.playbackState() == QMediaPlayer.PlayingState:
+                mp.pause()
+            local = max(0.0, (t - a["start"]) * Q.speed(a))
+            src, want = self._ext_play_src(a, local)
+            vol = 0.0 if getattr(self, "_rec_mute", False) else \
+                min(1.0, M.gain_at(a, t - a["start"], Q.dur(a))) * self._tvol(Q.track_key(a))
+            if abs(vol - s["out"].volume()) > 0.005:
+                s["out"].setVolume(vol)
+            sp = Q.speed(a) * getattr(self, "_preview_speed", 1.0)
+            if abs(mp.playbackRate() - sp) > 1e-3:
+                mp.setPlaybackRate(sp)
+            clip_changed = s["clip"] != id(a)
+            s["clip"] = id(a)
+            if src != s["src"]:
+                s["src"] = src
+                s["pending"] = want
+                s["last_seek"] = now
+                mp.setSource(QUrl.fromLocalFile(src))
+                if s is slots[0]:
+                    self.aplayer_src, self._aplayer_pending = src, want
+                continue
+            if s["pending"] is not None:
+                if force:
+                    s["pending"] = want
+                continue
+            drift = abs(mp.position() / 1000.0 - want)
+            if (force and (drift > 0.04 or now - s["last_seek"] > 0.25)) or (clip_changed and drift > 0.12) \
+                    or (drift > 0.85 and now - s["last_seek"] > 0.6):
+                if mp.playbackState() == QMediaPlayer.StoppedState:
+                    mp.pause()
+                mp.setPosition(int(want * 1000))
+                s["last_seek"] = now
+                if getattr(self, "_gap", None) is not None and s is plan[-1][1]:
+                    self._gap = (now, t)
+            if self._playing and mp.playbackState() != QMediaPlayer.PlayingState:
+                if mp.mediaStatus() != QMediaPlayer.EndOfMedia:
+                    mp.play()
+        s0 = slots[0]
+        self.aplayer_src, self._aplayer_pending = s0["src"], s0["pending"]
+        self._aplayer_last_seek = s0["last_seek"]
+
+    def _ext_clock(self):
+        """(clip, its player slot) that can drive the clock in a gap of the main track: the last audio-track clip
+        that sounds now, when its player runs steadily."""
+        import time as _tm
+        ea = self._active_ext_audio(self._t)
+        if ea is None:
+            return None
+        s = next((x for x in self._ext_slots() if x["clip"] == id(ea)), None)
+        if s is None or s["pending"] is not None or s["player"].playbackState() != QMediaPlayer.PlayingState \
+                or _tm.monotonic() - s["last_seek"] <= 0.25:
+            return None
+        local = max(0.0, (self._t - ea["start"]) * Q.speed(ea))
+        src, want = self._ext_play_src(ea, local)
+        if src != s["src"]:
+            return None
+        return ea, s, want - local  # the file position of local 0
 
     def _on_tick(self, t=None):
         r = self.inout() if (t is None and self._playing and getattr(self, "_loop_range", True)) else None
@@ -11765,15 +11875,13 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
         if t is None and gap is not None and self._playing:
             import time as _tm
             now = _tm.monotonic()
-            ea = self._active_ext_audio(self._t)
+            ck = self._ext_clock()
             used_audio_clock = False
-            if (ea is not None and ea["src"] == self.aplayer_src
-                    and getattr(self, "_aplayer_pending", None) is None
-                    and self.aplayer.playbackState() == QMediaPlayer.PlayingState
-                    and now - getattr(self, "_aplayer_last_seek", 0.0) > 0.25):
-                apos = self.aplayer.position() / 1000.0
-                if ea["in"] - 0.1 <= apos <= ea["out"] + 0.05 and apos > ea["in"] + 0.02:
-                    ap_t = ea["start"] + min(Q.dur(ea), max(0.0, (apos - ea["in"]) / max(1e-3, Q.speed(ea))))
+            if ck is not None:
+                ea, s_ck, base_ck = ck
+                apos = s_ck["player"].position() / 1000.0 - base_ck  # seconds into the clip's source part
+                if -0.1 <= apos <= ea["out"] - ea["in"] + 0.05 and apos > 0.02:
+                    ap_t = ea["start"] + min(Q.dur(ea), max(0.0, apos / max(1e-3, Q.speed(ea))))
                     if ap_t >= self._t - 0.05:
                         self._t = max(self._t, ap_t)
                         self._gap = (now, self._t)
@@ -12973,10 +13081,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
         self.player.stop()
         self.player.setSource(QUrl())
         self.player_src = None
-        self.aplayer.stop()
-        self.aplayer.setSource(QUrl())
-        self.aplayer_src = None
-        self._aplayer_pending = None
+        self._ext_pause_all(stop=True, unload=True)
         if getattr(self, "vplayer", None) is not None:
             self.vplayer.stop()
             self.vplayer.setSource(QUrl())
@@ -13042,7 +13147,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
             projects.mark_closed(self.pid)
         self._play_wanted = False
         self.player.pause()
-        self.aplayer.pause()
+        self._ext_pause_all()
         self.vplayer.pause()
         self.tick.stop()
         self._set_play_icon(False)
@@ -13070,9 +13175,8 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
         self._loading = True
         self._play_wanted = False
         self.player.stop()
-        self.aplayer.stop()
+        self._ext_pause_all(stop=True, unload=True)
         self.player_src = None
-        self.aplayer_src = None
         self.pid, self.pname = None, ""
         self._dirty = False
         self.clips, self.aclips, self.caps = [], [], []
