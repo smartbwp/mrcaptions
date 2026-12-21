@@ -32,6 +32,14 @@ def can_use_fast_ass_captions(caps, st, ff_caps, fast):
         return False
     if st.get("hi_box") or st.get("skew") or float(st.get("fill_alpha", 1.0)) <= 0.01:
         return False
+    # A caption made bigger / smaller or stretched keeps its 100 % line breaks only in the Qt drawing
+    # (libass would wrap the bigger words again): draw it like the preview.
+    try:
+        if (abs(float(st.get("user_scale", 1.0) or 1.0) - 1.0) > 1e-3 or abs(float(st.get("scale_x", 1.0) or 1.0) - 1.0) > 1e-3
+                or abs(float(st.get("scale_y", 1.0) or 1.0) - 1.0) > 1e-3):
+            return False
+    except (TypeError, ValueError):
+        return False
     # Emoji templates and manually attached emojis require Qt draw_caption (pam_crop) for color + animation parity
     if st.get("emoji") or any(c.get("emojis") for c in caps):
         return False

@@ -84,6 +84,7 @@ class VideoView(_VideoViewBase):
     Drag the caption with the mouse to place it anywhere (CapCut-like)."""
     moved = Signal(float, float)      # caption centre while dragging, 0..1 of the video
     scaled = Signal(float)            # caption scale factor while dragging corner handle
+    stretched = Signal(float, float)  # caption width / height stretch while dragging a corner (Uniform scale off)
     spec_selected = Signal(str)       # emitted when user clicks a spatial effect in Player
     spec_edited = Signal(str, dict, bool)  # (fx_id, {pos_x, pos_y, width, height}, finished)
     move_done = Signal()
@@ -136,8 +137,10 @@ class VideoView(_VideoViewBase):
         self._ldrag = None
         self.cap_rect = None   # last drawn caption block, video coordinates
         self._drag = None
-        self._cap_resize = None  # (corner_idx, center_pt, start_dist, orig_scale)
+        self._cap_resize = None  # (corner_idx, center_pt, start_dist, orig_scale, stretch drag or None)
         self.cap_scale = 1.0     # current caption scale synced from MainWindow
+        self.cap_uniform = True  # caption Uniform scale: corners keep the shape; off: corners stretch width / height
+        self.cap_stretch = (1.0, 1.0)  # caption width / height stretch synced from MainWindow
         self._spec_drag = None   # dict for Audio Spectrum mouse move/resize in player
         self.sel_fx_id = None    # currently selected FX item id (prevents stray drags moving clips)
         self.drag_state = "IDLE" # explicit interaction state machine
@@ -1002,10 +1005,14 @@ class VideoView(_VideoViewBase):
                 par[k] = v
             self.spec_edited.emit(str(sd["fx"].get("id") or ""), dict(orig), False)
         if self._cap_resize is not None:
-            orig_sc = self._cap_resize[3]
+            orig_sc, free = self._cap_resize[3], self._cap_resize[4]
             self._cap_resize = None
-            self.cap_scale = orig_sc
-            self.scaled.emit(orig_sc)
+            if free is not None:
+                self.cap_stretch = (free[2], free[3])
+                self.stretched.emit(free[2], free[3])
+            else:
+                self.cap_scale = orig_sc
+                self.scaled.emit(orig_sc)
         if self._drag is not None:
             self._drag = None
             self.snap = False
@@ -1076,7 +1083,11 @@ class VideoView(_VideoViewBase):
             v = self._to_video(pos)
             c = self.cap_rect.center()
             dist0 = max(12.0, ((v.x() - c.x()) ** 2 + (v.y() - c.y()) ** 2) ** 0.5)
-            self._cap_resize = (corner, c, dist0, float(getattr(self, "cap_scale", 1.0) or 1.0))
+            free = None
+            if not getattr(self, "cap_uniform", True):  # Uniform scale off: width and height follow the mouse apart
+                kx0, ky0 = getattr(self, "cap_stretch", (1.0, 1.0)) or (1.0, 1.0)
+                free = (max(6.0, abs(v.x() - c.x())), max(6.0, abs(v.y() - c.y())), float(kx0), float(ky0))
+            self._cap_resize = (corner, c, dist0, float(getattr(self, "cap_scale", 1.0) or 1.0), free)
             self.drag_state = "RESIZE_HANDLE_DRAGGING"
             self.setCursor(Qt.SizeFDiagCursor if corner in (0, 3) else Qt.SizeBDiagCursor)
             self.update()
@@ -1153,8 +1164,15 @@ class VideoView(_VideoViewBase):
             self.update()
             return
         if self._cap_resize is not None:
-            corner, c, dist0, orig_sc = self._cap_resize
+            corner, c, dist0, orig_sc, free = self._cap_resize
             v = self._to_video(e.position())
+            if free is not None:
+                dx0, dy0, kx0, ky0 = free
+                kx = max(0.3, min(3.0, kx0 * max(3.0, abs(v.x() - c.x())) / dx0))
+                ky = max(0.3, min(3.0, ky0 * max(3.0, abs(v.y() - c.y())) / dy0))
+                self.cap_stretch = (kx, ky)
+                self.stretched.emit(kx, ky)
+                return
             dist1 = max(6.0, ((v.x() - c.x()) ** 2 + (v.y() - c.y()) ** 2) ** 0.5)
             new_sc = max(0.35, min(3.0, orig_sc * (dist1 / dist0)))
             self.cap_scale = new_sc
