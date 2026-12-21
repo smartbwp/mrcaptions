@@ -4863,7 +4863,11 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
         self.vlog.setText("✖ " + (tr("cancelled") if "cancelled" in msg else msg[:300]))
         try:
             from . import telemetry as _tel
-            _tel.capture_error("voice", msg, exc=exc)
+            err = exc[1] if exc else None
+            extra = None
+            if getattr(err, "kind", None) and hasattr(err, "attempts"):  # a Fish Audio failure: say how it failed
+                extra = {"fish_kind": err.kind, "fish_status": err.status, "fish_attempts": err.attempts}
+            _tel.capture_error("voice", msg, extra=extra, exc=exc)
         except Exception:
             pass
 
