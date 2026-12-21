@@ -13699,13 +13699,15 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
             self._show_editor()
 
     def closeEvent(self, e):
+        # The updater is taking over: the project is already saved, so close right away (no Home Page, no question)
+        updating = getattr(self, "_updating", False)
         # Window X on an open project: close project cleanly and return to Home Page without terminating app
-        if not getattr(self, "_exiting_app", False) and getattr(self, "pages", None) is not None and self.pages.currentIndex() != 0:
+        if not updating and not getattr(self, "_exiting_app", False) and getattr(self, "pages", None) is not None and self.pages.currentIndex() != 0:
             self.close_project()
             e.ignore()
             return
         # File -> Exit while project is open: confirm save / discard first
-        if getattr(self, "_exiting_app", False) and getattr(self, "pages", None) is not None and self.pages.currentIndex() != 0:
+        if not updating and getattr(self, "_exiting_app", False) and getattr(self, "pages", None) is not None and self.pages.currentIndex() != 0:
             if not self.close_project():
                 self._exiting_app = False
                 e.ignore()

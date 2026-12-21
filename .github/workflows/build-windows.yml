@@ -77,7 +77,7 @@ jobs:
         run: |
           $env:PATH = "$PWD\bin;$env:PATH"
           $fail = 0
-          foreach ($t in "disk_full_test", "doc_images_test", "voicefx_test", "preview_perf_test") {
+          foreach ($t in "disk_full_test", "doc_images_test", "voicefx_test", "preview_perf_test", "update_restart_test") {
             Write-Host "===== $t"
             $p = Start-Process .venv\Scripts\python.exe -ArgumentList "tests\$t.py" -NoNewWindow -PassThru `
                    -RedirectStandardOutput "temp\$t.out" -RedirectStandardError "temp\$t.err"
@@ -169,6 +169,46 @@ jobs:
             robocopy e2e\p "C:\t\upd" /E /R:2 /W:1 /NP | Out-Null
             if (-not (Check "patched" "C:\t\upd")) { $fail++ }
           } else { Write-Host "no patch to test"; $fail++ }
+          # 3. the Update button's last step, for real: a project is open, the app updates (patch, then the installer),
+          #    the old app must end by itself and the new one must start by itself
+          function RestartCheck($name, $dir, $what, $key) {
+            Write-Host "===== restart after update: $name"
+            Get-Process MrCaptions -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            Start-Sleep 2
+            Remove-Item "$dir\userdata\update.log", "$dir\patch_id.txt" -Force -ErrorAction SilentlyContinue
+            $old = Start-Process "$dir\MrCaptions.exe" -ArgumentList "--update-restart-selftest", "`"$what`"", "`"$PWD\e2e\clip.mp4`"" -PassThru
+            $t0 = Get-Date
+            $gone = $old.WaitForExit(150000)
+            Write-Host ("old app ended: {0} after {1:N0} s" -f $gone, ((Get-Date) - $t0).TotalSeconds)
+            $new = $null
+            while (-not $new -and ((Get-Date) - $t0).TotalSeconds -lt 330) {
+              Start-Sleep 3
+              $new = Get-Process MrCaptions -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $old.Id -and $_.Path -eq "$dir\MrCaptions.exe" } | Select-Object -First 1
+            }
+            $started = [bool]$new
+            Write-Host ("new app started: {0} after {1:N0} s" -f $started, ((Get-Date) - $t0).TotalSeconds)
+            if ($new) { Start-Sleep 10; $alive = -not $new.HasExited; Write-Host "new app still open after 10 s: $alive" } else { $alive = $false }
+            if (-not $gone) { Stop-Process -Id $old.Id -Force -ErrorAction SilentlyContinue }
+            Get-Process MrCaptions -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            $ul = "$dir\userdata\update.log"
+            if (Test-Path $ul) { Write-Host "--- update.log"; Get-Content $ul | Out-Host }
+            $proj = (Test-Path $ul) -and (Select-String -Path $ul -Pattern "selftest: page [1-9]" -Quiet)
+            if (-not $proj) { Write-Host "WARNING: the project page was not open when the update started" }
+            $keyok = $true
+            if ($key) { $keyok = (Test-Path "$dir\patch_id.txt") -and ((Get-Content "$dir\patch_id.txt" -Raw).Trim() -eq $key) }
+            Write-Host ("RESULT restart {0}: old ended {1}, new started {2}, new stays open {3}, patch id {4}, project open {5}" -f $name, $gone, $started, $alive, $keyok, $proj)
+            return [bool]($gone -and $started -and $alive -and $keyok)
+          }
+          if (Test-Path e2e\p\MrCaptions.exe) {
+            $nd = "C:\t\newpatch"  # outside the app: a normal start clears temp\update
+            New-Item -ItemType Directory -Force $nd | Out-Null
+            robocopy e2e\p $nd /E /R:2 /W:1 /NP | Out-Null
+            "ci-restart-$v" | Set-Content "$nd\.patch" -Encoding utf8 -NoNewline
+            if (-not (RestartCheck "patch" "C:\t\fresh" $nd "ci-restart-$v")) { $fail++ }
+          } else { Write-Host "no patch for the restart check"; $fail++ }
+          New-Item -ItemType Directory -Force "C:\t\newsetup" | Out-Null
+          Copy-Item (Get-ChildItem release\MrCaptions-Setup-*.exe)[0].FullName "C:\t\newsetup\MrCaptions-Setup.exe" -Force
+          if (-not (RestartCheck "installer" "C:\t\fresh" "C:\t\newsetup\MrCaptions-Setup.exe" "")) { $fail++ }
           $global:LASTEXITCODE = 0  # robocopy's "files copied" code is not a failure
           if ($fail) { throw "$fail Windows check(s) failed" }
 
@@ -195,6 +235,7 @@ jobs:
             temp/patch_extra.txt
             e2e/*.log
             e2e/*.mp4
+            C:/t/fresh/userdata/update.log
           retention-days: 14
 
       - name: Summary

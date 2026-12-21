@@ -232,6 +232,46 @@ def switch_qss():
 _JOB_HANDLE = None
 
 
+def _job_limit_struct():
+    """JOBOBJECT_EXTENDED_LIMIT_INFORMATION for SetInformationJobObject (class 9)."""
+    import ctypes
+    from ctypes import wintypes
+
+    class IO_COUNTERS(ctypes.Structure):
+        _fields_ = [
+            ("ReadOperationCount", ctypes.c_uint64),
+            ("WriteOperationCount", ctypes.c_uint64),
+            ("OtherOperationCount", ctypes.c_uint64),
+            ("ReadTransferCount", ctypes.c_uint64),
+            ("WriteTransferCount", ctypes.c_uint64),
+            ("OtherTransferCount", ctypes.c_uint64),
+        ]
+
+    class JOBOBJECT_BASIC_LIMIT_INFORMATION(ctypes.Structure):
+        _fields_ = [
+            ("PerProcessUserTimeLimit", ctypes.c_int64),
+            ("PerJobUserTimeLimit", ctypes.c_int64),
+            ("LimitFlags", wintypes.DWORD),
+            ("MinimumWorkingSetSize", ctypes.c_size_t),
+            ("MaximumWorkingSetSize", ctypes.c_size_t),
+            ("ActiveProcessLimit", wintypes.DWORD),
+            ("Affinity", ctypes.c_size_t),
+            ("PriorityClass", wintypes.DWORD),
+            ("SchedulingClass", wintypes.DWORD),
+        ]
+
+    class JOBOBJECT_EXTENDED_LIMIT_INFORMATION(ctypes.Structure):
+        _fields_ = [
+            ("BasicLimitInformation", JOBOBJECT_BASIC_LIMIT_INFORMATION),
+            ("IoInfo", IO_COUNTERS),
+            ("ProcessMemoryLimit", ctypes.c_size_t),
+            ("JobMemoryLimit", ctypes.c_size_t),
+            ("PeakProcessMemoryUsed", ctypes.c_size_t),
+            ("PeakJobMemoryUsed", ctypes.c_size_t),
+        ]
+    return JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+
+
 def _install_windows_job_guard():
     """Bind MrCaptions to a Windows Job Object with KILL_ON_JOB_CLOSE so the OS kernel
     immediately terminates every child ffmpeg.exe / ffprobe.exe when MrCaptions closes or crashes."""
@@ -242,39 +282,7 @@ def _install_windows_job_guard():
         import ctypes
         from ctypes import wintypes
 
-        class IO_COUNTERS(ctypes.Structure):
-            _fields_ = [
-                ("ReadOperationCount", ctypes.c_uint64),
-                ("WriteOperationCount", ctypes.c_uint64),
-                ("OtherOperationCount", ctypes.c_uint64),
-                ("ReadTransferCount", ctypes.c_uint64),
-                ("WriteTransferCount", ctypes.c_uint64),
-                ("OtherTransferCount", ctypes.c_uint64),
-            ]
-
-        class JOBOBJECT_BASIC_LIMIT_INFORMATION(ctypes.Structure):
-            _fields_ = [
-                ("PerProcessUserTimeLimit", ctypes.c_int64),
-                ("PerJobUserTimeLimit", ctypes.c_int64),
-                ("LimitFlags", wintypes.DWORD),
-                ("MinimumWorkingSetSize", ctypes.c_size_t),
-                ("MaximumWorkingSetSize", ctypes.c_size_t),
-                ("ActiveProcessLimit", wintypes.DWORD),
-                ("Affinity", ctypes.c_size_t),
-                ("PriorityClass", wintypes.DWORD),
-                ("SchedulingClass", wintypes.DWORD),
-            ]
-
-        class JOBOBJECT_EXTENDED_LIMIT_INFORMATION(ctypes.Structure):
-            _fields_ = [
-                ("BasicLimitInformation", JOBOBJECT_BASIC_LIMIT_INFORMATION),
-                ("IoInfo", IO_COUNTERS),
-                ("ProcessMemoryLimit", ctypes.c_size_t),
-                ("JobMemoryLimit", ctypes.c_size_t),
-                ("PeakProcessMemoryUsed", ctypes.c_size_t),
-                ("PeakJobMemoryUsed", ctypes.c_size_t),
-            ]
-
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION = _job_limit_struct()
         k32 = ctypes.windll.kernel32
         k32.CreateJobObjectW.argtypes = [wintypes.LPVOID, wintypes.LPCWSTR]
         k32.CreateJobObjectW.restype = wintypes.HANDLE
@@ -295,6 +303,24 @@ def _install_windows_job_guard():
                 _JOB_HANDLE = job
     except Exception:
         pass
+
+
+def release_job_guard():
+    """Called just before the updater starts: the job keeps its processes alive when MrCaptions ends. Windows lets
+    the updater leave the job (CREATE_BREAKAWAY_FROM_JOB) only when every job above it allows that; when MrCaptions was
+    started from inside such a job, the updater stayed in ours and KILL_ON_JOB_CLOSE ended it together with the old
+    app, so the update never finished and the new version never opened. Child ffmpeg.exe are still stopped when the
+    app quits (_kill_child_ffmpeg)."""
+    if os.name != "nt" or not _JOB_HANDLE:
+        return False
+    try:
+        import ctypes
+        info = _job_limit_struct()()
+        info.BasicLimitInformation.LimitFlags = 0x0800  # JOB_OBJECT_LIMIT_BREAKAWAY_OK, no KILL_ON_JOB_CLOSE
+        return bool(ctypes.windll.kernel32.SetInformationJobObject(ctypes.c_void_p(_JOB_HANDLE), 9,
+                                                                   ctypes.byref(info), ctypes.sizeof(info)))
+    except Exception:
+        return False
 
 
 def _kill_child_ffmpeg():
@@ -456,7 +482,10 @@ def main():
         updater.cleanup()
     except Exception:
         pass
-    files = [a for a in sys.argv[1:] if not a.startswith("--") and os.path.isfile(a)]
+    upd_test = None
+    if "--update-restart-selftest" in sys.argv:  # CI: the Update button's last step (see _update_restart_selftest)
+        upd_test = sys.argv[sys.argv.index("--update-restart-selftest") + 1]
+    files = [a for a in sys.argv[1:] if not a.startswith("--") and os.path.isfile(a) and a != upd_test]
     if _hand_to_running(files):  # MrCaptions is already open: that window comes to the front (no 2nd window)
         return
     _listen(holder)  # before the window: a quick double-click start finds this one at once
@@ -484,6 +513,9 @@ def main():
             ww.create_project("")
             ww.add_media(files, "end", None)
         QTimer.singleShot(300, open_files)
+    if upd_test:
+        _update_restart_selftest(holder, upd_test)
+
     def _cleanup():
         try:
             srv = holder.get("srv")
@@ -528,6 +560,27 @@ def main():
     except Exception:
         pass
     os._exit(rc)
+
+
+def _update_restart_selftest(holder, new_dir):
+    """MrCaptions.exe --update-restart-selftest <update folder | Setup.exe> [video] : for the Windows CI. The video
+    opens as a project (the case where the old app used to stay open on the Home page), then 20 s later the app does
+    what the Update button does once the download is ready. The CI checks that this process ends and that the new
+    version starts by itself."""
+    from PySide6.QtCore import QTimer
+    from .paths import USERDATA
+
+    def go():
+        w = holder.get("w")
+        try:
+            with open(os.path.join(USERDATA, "update.log"), "a", encoding="utf-8") as f:
+                f.write("selftest: page %s, clips %d, updating from %s\n" % (
+                    w.pages.currentIndex(), len(getattr(w, "clips", []) or []), new_dir))
+        except Exception:
+            pass
+        from . import ui_update
+        ui_update.install_and_quit(w, new_dir)
+    QTimer.singleShot(20000, go)
 
 
 _PIPE = "MrCaptions-one-window-" + (os.environ.get("USERNAME") or "user")

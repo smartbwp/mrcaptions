@@ -136,12 +136,57 @@ def _spawn_detached(cmd, base_flags, cwd=None):
         return subprocess.Popen(cmd, creationflags=base_flags, **kw)
 
 
+def _let_updater_outlive_app():
+    """MrCaptions puts itself in a Windows Job Object that ends every child process when the app closes (so no
+    ffmpeg.exe is left running). The updater must outlive the app. It asks Windows to leave that job
+    (CREATE_BREAKAWAY_FROM_JOB), but when MrCaptions was started from inside another job that refuses that, the
+    updater stayed in the job and was killed together with the old app: no copy, no new start. So before the
+    updater starts, the job stops ending its processes (ffmpeg children are still stopped when the app quits)."""
+    if os.name != "nt":
+        return
+    try:
+        from . import main as _main
+        _main.release_job_guard()
+    except Exception:
+        pass
+
+
+def _ps_quote(s):
+    return s.replace("'", "''")
+
+
+def patch_script(new_dir, root, pid, pkey):
+    """The PowerShell lines that apply a patch zip: wait for the old app (end it if it hangs), copy the new files
+    over it, then start the new version. Each step goes to userdata\\update.log."""
+    q = _ps_quote
+    log = q(os.path.join(root, "userdata", "update.log"))
+    exe = q(os.path.join(root, "MrCaptions.exe"))
+    return (
+        "$ErrorActionPreference='Continue';"
+        "function L($m){try{Add-Content -Path '%(log)s' -Value ((Get-Date -Format s)+' '+$m) -Encoding UTF8}catch{}};"
+        "L 'patch: waiting for the old app (pid %(pid)d) to close';"
+        "$p=Get-Process -Id %(pid)d -ErrorAction SilentlyContinue;"
+        "if($p){if(-not $p.WaitForExit(60000)){L 'patch: old app still open after 60 s, ending it';"
+        "Stop-Process -Id %(pid)d -Force -ErrorAction SilentlyContinue;$p.WaitForExit(15000)|Out-Null}};"
+        "Start-Sleep -Milliseconds 700;"
+        "robocopy '%(src)s' '%(root)s' /E /R:10 /W:1 /NP /XF .patch | Out-Null;$rc=$LASTEXITCODE;"
+        "L ('patch: robocopy exit '+$rc);"
+        "if($rc -lt 8){Set-Content -Path '%(pidf)s' -Value '%(pkey)s' -Encoding UTF8};"
+        "try{Start-Process -FilePath '%(exe)s' -WorkingDirectory '%(root)s' -ErrorAction Stop;L 'patch: new version started'}"
+        "catch{L ('patch: start failed, trying again: '+$_);Start-Sleep 2;"
+        "try{Start-Process -FilePath '%(exe)s' -WorkingDirectory '%(root)s' -ErrorAction Stop;L 'patch: new version started'}"
+        "catch{L ('patch: start failed: '+$_)}}"
+    ) % dict(log=log, pid=int(pid), src=q(new_dir), root=q(root), pidf=q(os.path.join(root, "patch_id.txt")),
+             pkey=q(pkey), exe=exe)
+
+
 def install_and_restart(new_dir):
     """Start the NEW MrCaptions.exe (still in temp\\update) with --apply-update: it waits until this app has closed,
     copies itself over the app folder (keeping the user's data) and starts the updated app. No .bat, no console
     window (an old .bat could hang forever on a pipe). The caller must quit the app right after.
     new_dir may also be the downloaded installer: it runs silently into this same folder (data kept: the installer
     only writes the app's own files) and opens the updated app when done (/RELAUNCH)."""
+    _let_updater_outlive_app()
     if new_dir.lower().endswith(".exe"):
         _spawn_detached([new_dir, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS",
                          "/RELAUNCH", "/DIR=" + ROOT], 0x00000008 | 0x00000200, cwd=os.path.dirname(new_dir))
@@ -149,16 +194,7 @@ def install_and_restart(new_dir):
     pf = os.path.join(new_dir, ".patch")
     if os.path.isfile(pf):
         pkey = open(pf, encoding="utf-8").read().strip()
-        q = lambda s: s.replace("'", "''")
-        ps = (
-            "$p=Get-Process -Id %d -ErrorAction SilentlyContinue;"
-            "if($p){$p.WaitForExit(120000)|Out-Null};"
-            "Start-Sleep -Milliseconds 500;"
-            "robocopy '%s' '%s' /E /R:5 /W:1 /NP /XF .patch | Out-Null;"
-            "Set-Content -Path '%s' -Value '%s' -Encoding UTF8;"
-            "Start-Process -FilePath '%s' -WorkingDirectory '%s'"
-        ) % (os.getpid(), q(new_dir), q(ROOT), q(os.path.join(ROOT, "patch_id.txt")), q(pkey),
-             q(os.path.join(ROOT, "MrCaptions.exe")), q(ROOT))
+        ps = patch_script(new_dir, ROOT, os.getpid(), pkey)
         _spawn_detached(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden",
                          "-Command", ps], 0x08000000 | 0x00000200)
         return
@@ -166,15 +202,20 @@ def install_and_restart(new_dir):
     _spawn_detached([exe, "--apply-update", ROOT, str(os.getpid())], 0x00000008 | 0x00000200, cwd=new_dir)
 
 
-def _wait_pid(pid, timeout=120):
-    """Wait until process `pid` has ended (Windows)."""
+def _wait_pid(pid, timeout=60):
+    """Wait until process `pid` has ended (Windows). An old app that is still open after `timeout` is ended, so the
+    copy over its files can't fail and the new version can start."""
     import ctypes
     k = ctypes.windll.kernel32
-    h = k.OpenProcess(0x00100000, False, int(pid))  # SYNCHRONIZE
+    h = k.OpenProcess(0x00100001, False, int(pid))  # SYNCHRONIZE | PROCESS_TERMINATE
+    if not h:
+        h = k.OpenProcess(0x00100000, False, int(pid))  # SYNCHRONIZE
     if not h:
         return  # already gone
     try:
-        k.WaitForSingleObject(h, int(timeout * 1000))
+        if k.WaitForSingleObject(h, int(timeout * 1000)) == 0x102:  # WAIT_TIMEOUT
+            k.TerminateProcess(h, 1)
+            k.WaitForSingleObject(h, 15000)
     finally:
         k.CloseHandle(h)
 
