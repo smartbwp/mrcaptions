@@ -8129,7 +8129,18 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
             self.to_bin(ps)
 
     def to_bin(self, paths):
+        bad = [(p, "gone", "") for p in paths if p and not os.path.isfile(p)]
         paths = [p for p in paths if p and os.path.isfile(p)]
+        if paths:
+            media.probe_many(paths)
+        for p in list(paths):
+            if os.path.splitext(p)[1].lower() in (".srt", ".acsproj"):
+                continue
+            code, detail = media.unreadable_reason(p)
+            if code:  # a damaged / empty / unreadable file: say so, and keep it out of Media
+                bad.append((p, code, detail))
+                paths.remove(p)
+        self._report_unreadable(bad)
         if not paths:
             return
         self.settings["last_dir"] = os.path.dirname(paths[0])
@@ -8146,7 +8157,8 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
         """A new edit made of this one file."""
         info = media.probe(path)
         if info["duration"] <= 0 and not info["has_audio"]:
-            QMessageBox.warning(self, tr("app"), "Cannot read: " + path)
+            code, detail = media.unreadable_reason(path, info)
+            self._report_unreadable([(path, code or "nosound", detail)])
             return
         self.settings["last_dir"] = os.path.dirname(path)
         save_settings(self.settings)

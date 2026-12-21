@@ -2,7 +2,8 @@
 1. every kind of MP3 / WAV that FFmpeg reads goes on the timeline as an audio clip of the right length, from a row of
    the timeline and from a track's name on the left (that drop went to Media only), on an empty edit and on one with
    a video (the SFX row of an empty edit refused it);
-2. a damaged, empty or missing file is not added and a card says which file and why (it was skipped silently);
+2. a damaged, empty or missing file is not added and a card says which file and why (it was skipped silently),
+   also through Import and when it is opened as a new edit;
 3. a web link or a file still inside a zip is refused with a card;
 4. a drag from a source that offers only "move" is never accepted as a move (Explorer would delete the file);
 5. dragging over the timeline runs no FFprobe (the window froze while a drag probed the files);
@@ -176,6 +177,21 @@ def fake(self=None):
                 cs = cards()
                 check("bad file %s on row %s: not added, card shown" % (name, row),
                       len(w.aclips) == n0 and any(name in c for c in cs), cs[:1])
+        # 2b. the same files through Import / a drop on the window (Media) and opened as a new edit
+        for name in ("junk.mp3", "empty.wav"):
+            clear_cards()
+            nb = w.bin.count()
+            w.to_bin([os.path.join(S, name), os.path.join(S, "s16.wav")])
+            cs = cards()
+            check("Import %s: kept out of Media, card shown" % name,
+                  any(name in c for c in cs) and all(w.bin.item(k).data(Qt.UserRole) != os.path.join(S, name)
+                                                     for k in range(w.bin.count())), cs[:1])
+            clear_cards()
+            n0 = len(w.clips) + len(w.aclips)
+            w.load_media(os.path.join(S, name))
+            cs = cards()
+            check("open %s as a new edit: card shown" % name,
+                  len(w.clips) + len(w.aclips) == n0 and any(name in c for c in cs), cs[:1])
         # 3. a web link, a file inside a zip
         clear_cards()
         md = QMimeData()

@@ -411,7 +411,7 @@ S = {
     "trans_need_cut": ('Add at least two clips (or split one) first: a transition goes on a cut between two clips.', 'پہلے کم از کم دو کلپ لگائیں (یا ایک کو اسپلٹ کریں): ٹرانزیشن دو کلپس کے بیچ کٹ پر لگتی ہے۔', 'पहले कम से कम दो क्लिप लगाएँ (या एक को स्प्लिट करें): ट्रांज़िशन दो क्लिप के बीच कट पर लगता है।'),
     "added": ('Added', 'لگا ہوا', 'जोड़ा गया'),
     "in_media": ('In Media - drag it onto the timeline, or double-click / ＋ Add to timeline', 'میڈیا میں آ گیا - ٹائم لائن پر کھینچیں، یا ڈبل کلک / ＋ ٹائم لائن میں لگائیں', 'मीडिया में आ गया - टाइमलाइन पर खींचें, या डबल-क्लिक / ＋ टाइमलाइन में जोड़ें'),
-    "drop_fail_title": ("Not added to the timeline", "ٹائم لائن پر نہیں لگی", "टाइमलाइन पर नहीं लगी"),
+    "drop_fail_title": ("This file can't be used", "یہ فائل استعمال نہیں ہو سکتی", "यह फ़ाइल इस्तेमाल नहीं हो सकती"),
     "drop_fail_gone": ("the file is not there any more (moved, renamed or deleted)", "فائل اب وہاں نہیں ہے (ہٹ گئی، نام بدل گیا یا ڈیلیٹ ہو گئی)", "फ़ाइल अब वहाँ नहीं है (हट गई, नाम बदला या डिलीट हो गई)"),
     "drop_fail_empty": ("the file is empty (0 bytes): it may still be downloading or saving", "فائل خالی ہے (0 بائٹ): شاید ابھی ڈاؤن لوڈ یا سیو ہو رہی ہے", "फ़ाइल खाली है (0 बाइट): शायद अभी डाउनलोड या सेव हो रही है"),
     "drop_fail_locked": ("Windows would not open it (another program may be using it)", "ونڈوز نے اسے کھولنے نہیں دیا (شاید کوئی اور پروگرام اسے استعمال کر رہا ہے)", "विंडोज़ ने इसे खोलने नहीं दिया (शायद कोई और प्रोग्राम इसे इस्तेमाल कर रहा है)"),
