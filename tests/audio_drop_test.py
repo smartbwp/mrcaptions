@@ -26,6 +26,11 @@ from PySide6.QtWidgets import QApplication
 import acs.main as M
 from acs import media
 
+for _st in (sys.stdout, sys.stderr):  # Urdu file names in the output: a Windows pipe is cp1252 otherwise
+    try:
+        _st.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
 S = sys.argv[1] if len(sys.argv) > 1 else os.path.join(tempfile.gettempdir(), "mrc_drop_media")
 MON = os.environ.get("MRC_TEST_MONITOR", "nul.monitor")
 os.makedirs(S, exist_ok=True)
@@ -182,7 +187,6 @@ def fake(self=None):
         # 2b. the same files through Import / a drop on the window (Media) and opened as a new edit
         for name in ("junk.mp3", "empty.wav"):
             clear_cards()
-            nb = w.bin.count()
             w.to_bin([os.path.join(S, name), os.path.join(S, "s16.wav")])
             cs = cards()
             check("Import %s: kept out of Media, card shown" % name,
@@ -231,7 +235,7 @@ def fake(self=None):
         media._probe = real_probe
         check("the files were probed in the background meanwhile", all(media.cached_probe(u.toLocalFile())
                                                                        for u in md.urls()))
-        QTimer.singleShot(200, s2)
+        QTimer.singleShot(200, guarded(s2))
 
     hear = ["u8_8k.wav", "adpcm.wav", "cover.mp3"]
 
@@ -268,9 +272,9 @@ def fake(self=None):
                     fr = np.fft.rfftfreq(len(x), 1 / 48000.0)
                     level = 20 * np.log10(max(sp[(fr > 420) & (fr < 460)].max(), 1e-12) / (sp.max() or 1))
                 check("dropped %s is heard in the player" % name, level > -15, "440 Hz %.1f dB under the loudest" % -level)
-                QTimer.singleShot(300, s2)
-            QTimer.singleShot(2900, stop)
-        QTimer.singleShot(1500, play)
+                QTimer.singleShot(300, guarded(s2))
+            QTimer.singleShot(2900, guarded(stop))
+        QTimer.singleShot(1500, guarded(play))
 
     def finish():
         print("ALL OK" if ok else "SOME FAILED", flush=True)
@@ -287,8 +291,22 @@ def fake(self=None):
     wd = QTimer(app)
     wd.timeout.connect(watchdog)
     wd.start(500)
+    def guarded(fn):
+        """An error inside a step ends the test as failed (an exception in a timer left the window waiting)."""
+        def run():
+            global ok
+            try:
+                fn()
+            except Exception:
+                import traceback
+                traceback.print_exc()
+                print("FAIL step %s raised" % fn.__name__, flush=True)
+                ok = False
+                finish()
+        return run
+
     print("window up, media in", S, flush=True)
-    QTimer.singleShot(400, s1)
+    QTimer.singleShot(400, guarded(s1))
     return orig()
 
 
