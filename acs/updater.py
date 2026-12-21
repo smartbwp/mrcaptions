@@ -45,6 +45,18 @@ def _ssl_ctx():
     return ssl.create_default_context()
 
 
+def is_network_error(e):
+    """True for a failure of the internet itself (no connection, timeout, SSL handshake): the update check then
+    just stays quiet and tries again later."""
+    import socket
+    import ssl
+    import urllib.error
+    if isinstance(e, urllib.error.HTTPError):
+        return e.code >= 500 or e.code in (403, 429)
+    return isinstance(e, (urllib.error.URLError, socket.timeout, TimeoutError, ssl.SSLError, ConnectionError,
+                          OSError))
+
+
 def check(timeout=6):
     """None when up to date / offline, else dict(version, notes, url, size, page)."""
     req = urllib.request.Request(API, headers={"Accept": "application/vnd.github+json",

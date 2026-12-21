@@ -84,13 +84,13 @@ class SuggestionCard(QFrame):
         self.s = s
         self.setObjectName("brainCard")
         self.setProperty("warn", "true" if s.level == "warn" else "false")
+        # words on top, buttons under them: the card fits a narrow panel without cutting a button off
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(0)
+        outer.setContentsMargins(10, 8, 8, 8)
+        outer.setSpacing(6)
         h = QHBoxLayout()
-        outer.addLayout(h)
-        h.setContentsMargins(10, 8, 8, 8)
-        h.setSpacing(8)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.setSpacing(6)
         txt = QVBoxLayout()
         txt.setSpacing(2)
         t = QLabel(s.title)
@@ -102,7 +102,9 @@ class SuggestionCard(QFrame):
         txt.addWidget(t)
         if s.detail:
             txt.addWidget(d)
-        h.addLayout(txt, 1)
+        outer.addLayout(txt)
+        outer.addLayout(h)
+        h.addStretch(1)
         go = QPushButton(s.action)
         go.setObjectName("brainGo")
         go.clicked.connect(lambda: on_go(s))
@@ -120,7 +122,7 @@ class SuggestionCard(QFrame):
         if items and on_item is not None:
             self.list_w = QWidget()
             lv = QVBoxLayout(self.list_w)
-            lv.setContentsMargins(18, 0, 8, 8)
+            lv.setContentsMargins(8, 0, 0, 0)
             lv.setSpacing(2)
             for it in items:
                 row = QWidget()
@@ -153,7 +155,7 @@ class SuggestionCard(QFrame):
                 self.list_w.setVisible(vis)
                 tg.setText(("Hide list (%d)" if vis else "Show list (%d)") % len(items))
             tg.clicked.connect(toggle)
-            h.insertWidget(1, tg, 0, Qt.AlignVCenter)
+            h.insertWidget(0, tg, 0, Qt.AlignVCenter)
 
 
 class BrainPanel(QWidget):
@@ -195,13 +197,16 @@ class BrainPanel(QWidget):
         self.skip_all_btn.clicked.connect(self.skip_all)
         self.skip_all_btn.hide()
         top.addWidget(self.chip)
-        top.addWidget(self.skip_all_btn)
-        top.addWidget(self.scan_btn)
         v.addLayout(top)
         hint = QLabel("The Brain looks at your video and suggests fixes. Nothing changes until you press a button.")
         hint.setObjectName("brainSub")
         hint.setWordWrap(True)
         v.addWidget(hint)
+        row2 = QHBoxLayout()  # own row, so a narrow panel never cuts these buttons off
+        row2.addWidget(self.scan_btn)
+        row2.addStretch(1)
+        row2.addWidget(self.skip_all_btn)
+        v.addLayout(row2)
 
         self.cards_w = QWidget()
         self.cards = QVBoxLayout(self.cards_w)
@@ -226,11 +231,14 @@ class BrainPanel(QWidget):
         fb = QPushButton("Find")
         fb.setObjectName("brainGo")
         fb.clicked.connect(self.find)
+        self.f_kind.setMinimumContentsLength(5)
+        self.f_kind.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         fh.addWidget(self.f_q, 1)
         fh.addWidget(self.f_kind)
         fh.addWidget(fb)
         v.addLayout(fh)
         self.f_list = QListWidget()
+        self.f_list.setWordWrap(True)  # long lines ("Nothing found ...") wrap instead of being cut
         self.f_list.setMaximumHeight(150)
         self.f_list.hide()
         v.addWidget(self.f_list)
@@ -581,6 +589,8 @@ class BrainPanel(QWidget):
                 if item.get("source") == "freesound":
                     from . import sfx
                     path = sfx.download(item)
+                elif item.get("source") in ("openverse_audio", "commons_audio"):
+                    path = FD.download_sound(item)
                 elif kind == "image":
                     from . import stock
                     path = stock.download_image(item)
@@ -623,7 +633,24 @@ class BrainSettingsDialog(QDialog):
         super().__init__(win)
         self.win, self.panel = win, panel
         self.setWindowTitle("AI Brain settings")
-        self.setMinimumWidth(560)
+        self.setObjectName("brainSettings")
+        self.setMinimumWidth(680)  # wide enough that no option is cut off at the right edge
+        try:
+            from . import design_system as DS
+            bg = getattr(DS, "BG_DETAILS", None) or getattr(DS, "BG_PRIMARY", None) or "#1B1D20"
+        except Exception:
+            bg = "#1B1D20"
+        # the app's dark look (a dialog does not get the editor's section colours by itself)
+        self.setStyleSheet(CSS + """
+QDialog#brainSettings { background: %(bg)s; }
+QDialog#brainSettings QLabel, QDialog#brainSettings QRadioButton, QDialog#brainSettings QCheckBox {
+    color: %(text)s; font-size: 12.5px; background: transparent; }
+QDialog#brainSettings QRadioButton:disabled, QDialog#brainSettings QCheckBox:disabled { color: %(sub)s; }
+QDialog#brainSettings QComboBox { background: %(card)s; color: %(text)s; border: 1px solid %(line)s;
+    border-radius: 5px; padding: 3px 8px; min-height: 22px; }
+QDialog#brainSettings QComboBox QAbstractItemView { background: %(card)s; color: %(text)s;
+    selection-background-color: %(green)s; }
+""" % {"bg": bg, "text": TEXT, "sub": SUB, "card": CARD, "line": LINE, "green": GREEN})
         s = win.settings
         v = QVBoxLayout(self)
         v.setSpacing(8)
@@ -745,8 +772,15 @@ def export_failed(dlg, message, exc=None):
     win = dlg.win
     s = getattr(win, "settings", {}) or {}
     exc_v = exc[1] if exc else None
-    diag = selffix.diagnose(message or "", exc_v)
+    out_w = getattr(dlg, "out", None)
+    out_path = out_w.text().strip() if hasattr(out_w, "text") else ""
+    diag = selffix.diagnose(message or "", exc_v, out_path or None)
     done = []
+    if diag.cause == "folder_locked" and s.get("brain_selffix", True) and out_path:
+        new = selffix.retry_settings(diag, {"path": out_path}, 1)
+        if new and new.get("path") and new["path"] != out_path:
+            out_w.setText(new["path"])
+            done.append(selffix.fix_words("other_folder", new))
     if diag.cause == "disk_full" and s.get("brain_selffix", True):
         try:
             from .paths import TEMP
@@ -768,6 +802,8 @@ def export_failed(dlg, message, exc=None):
     lines = ["Why: " + diag.reason] + ["\u2713 " + d for d in done]
     if diag.cause == "file_locked":
         lines.append("Close the video in your player, or export under a new name.")
+    elif diag.cause == "folder_locked":
+        lines.append("Pick another folder for the export, like Videos or Documents.")
     elif diag.cause == "missing_input":
         lines.append("Put the file back where it was, or replace it in the project.")
     elif diag.cause == "bad_input":

@@ -100,8 +100,117 @@ def search_local(query, folders, kind="sound", limit=20):
              "licence": LICENCE["mine"]} for _s, _n, p in hits[:limit]]
 
 
+UA = {"User-Agent": "MrCaptions/1.4 (https://github.com/smartbwp/mrcaptions)"}
+AUDIO_FILE_EXT = (".mp3", ".wav", ".ogg", ".oga", ".flac", ".m4a", ".opus")
+
+
+def licence_words(code, version=""):
+    """Openverse / Commons licence code -> plain words for the result row."""
+    c = (code or "").lower().replace("cc-", "").strip()
+    if c in ("cc0", "pdm", "publicdomain", "public domain", "pd"):
+        return "Free to use (no credit needed)"
+    if c in ("by", "cc by"):
+        return "Free, credit the maker (CC BY %s)" % version if version else "Free, credit the maker (CC BY)"
+    if c in ("by-sa", "cc by-sa"):
+        return "Free, credit the maker (CC BY-SA)"
+    return "Check licence (%s)" % (code or "unknown").upper()
+
+
+def _usable_licence(code):
+    """Licences that allow use in a monetised video (no NC / ND)."""
+    c = (code or "").lower()
+    return not any(x in c for x in ("nc", "nd"))
+
+
+def search_openverse_audio(q, timeout=12, limit=12, get=None):
+    """Keyless: Creative Commons and public domain sounds from Openverse (Freesound, Jamendo, Wikimedia...).
+    Only licences that allow use in a monetised video, and sounds up to 60 s."""
+    import requests
+    get = get or requests.get
+    r = get("https://api.openverse.org/v1/audio/", headers=UA, timeout=timeout,
+            params={"q": q, "page_size": 30, "mature": "false", "license_type": "commercial"})
+    if r.status_code != 200:
+        raise RuntimeError("Openverse answered %s" % r.status_code)
+    out = []
+    for it in (r.json() or {}).get("results") or []:
+        url = str(it.get("url") or "")
+        if not url.startswith("https://") or not _usable_licence(it.get("license")):
+            continue
+        dur = it.get("duration")
+        if dur and float(dur) > 60000:
+            continue
+        out.append({"source": "openverse_audio", "id": str(it.get("id") or ""), "url": url,
+                    "name": (it.get("title") or q).strip()[:80], "by": it.get("creator") or "",
+                    "page": it.get("foreign_landing_url") or "", "ext": (it.get("filetype") or "").lower(),
+                    "licence": licence_words(it.get("license"), it.get("license_version") or "")})
+        if len(out) >= limit:
+            break
+    return out
+
+
+def search_commons_audio(q, timeout=12, limit=8, get=None):
+    """Keyless: sound files on Wikimedia Commons (each keeps its licence; credit may be needed)."""
+    import requests
+    get = get or requests.get
+    r = get("https://commons.wikimedia.org/w/api.php", headers=UA, timeout=timeout, params={
+        "action": "query", "format": "json", "generator": "search", "gsrnamespace": 6, "gsrlimit": 20,
+        "gsrsearch": "%s filetype:audio" % q, "prop": "imageinfo", "iiprop": "url|extmetadata|mime|size"})
+    if r.status_code != 200:
+        raise RuntimeError("Wikimedia answered %s" % r.status_code)
+    out = []
+    pages = sorted(((r.json() or {}).get("query") or {}).get("pages", {}).values(), key=lambda p: p.get("index", 0))
+    for pg in pages:
+        ii = (pg.get("imageinfo") or [{}])[0]
+        url = str(ii.get("url") or "")
+        if not url.startswith("https://") or not url.lower().endswith(AUDIO_FILE_EXT):
+            continue
+        meta = ii.get("extmetadata") or {}
+        lic = ((meta.get("LicenseShortName") or {}).get("value") or "").strip()
+        if not _usable_licence(lic):
+            continue
+        code = "cc0" if ("cc0" in lic.lower() or "public domain" in lic.lower()) else \
+            ("by-sa" if "by-sa" in lic.lower() else ("by" if "cc by" in lic.lower() else lic))
+        title = re.sub(r"^File:|\.\w+$", "", pg.get("title") or q)
+        artist = re.sub(r"<[^>]+>", "", (meta.get("Artist") or {}).get("value") or "").strip()
+        out.append({"source": "commons_audio", "id": str(pg.get("pageid") or ""), "url": url, "name": title[:80],
+                    "by": artist[:60], "page": ii.get("descriptionurl") or "",
+                    "ext": os.path.splitext(url)[1].lstrip(".").lower(), "licence": licence_words(code)})
+        if len(out) >= limit:
+            break
+    return out
+
+
+def download_sound(item, folder=None, opener=None):
+    """Save an online sound (Openverse / Commons) in MrCaptions' sounds folder, with a line in CREDITS.txt."""
+    import urllib.request
+    if folder is None:
+        from .. import sfx
+        folder = sfx.SOUNDS
+    ext = "." + (item.get("ext") or os.path.splitext(item["url"].split("?")[0])[1].lstrip(".") or "mp3")
+    safe = re.sub(r"[^\w\-]+", "_", item.get("name") or "sound")[:40].strip("_") or "sound"
+    out = os.path.join(folder, "%s_%s_%s%s" % (item["source"].split("_")[0], re.sub(r"\W", "", item["id"])[:12],
+                                               safe, ext))
+    if os.path.isfile(out) and os.path.getsize(out) > 0:
+        return out
+    os.makedirs(folder, exist_ok=True)
+    tmp = out + ".part"
+    req = urllib.request.Request(item["url"], headers=UA)
+    with (opener or urllib.request.urlopen)(req, timeout=60) as r, open(tmp, "wb") as f:
+        f.write(r.read())
+    os.replace(tmp, out)
+    try:
+        with open(os.path.join(folder, "CREDITS.txt"), "a", encoding="utf-8") as f:
+            f.write("%s  -  %s by %s  -  %s  -  %s\n" % (os.path.basename(out), item.get("name"),
+                                                        item.get("by") or "unknown", item.get("licence"),
+                                                        item.get("page")))
+    except OSError:
+        pass
+    return out
+
+
 def search(query, kind="sound", folders=(), keys=None, online=False, limit=20):
-    """Results from the PC first, then free online libraries when `online` and a key is set.
+    """Results from the PC first, then free online libraries when `online` (keyless ones always; Freesound,
+    Pixabay and Pexels when their key is set).
     Returns (results, looked_in, errors)."""
     keys = keys or {}
     res, looked, errs = [], [], []
@@ -127,6 +236,16 @@ def search(query, kind="sound", folders=(), keys=None, online=False, limit=20):
                 res += [dict(i, licence=LICENCE["freesound_cc0"]) for i in items]
             except Exception as e:
                 errs.append("Freesound: %s" % str(e)[:80])
+        if kind == "sound":
+            # no key needed: Openverse (Creative Commons sounds), then Wikimedia Commons
+            for name, fn in (("Openverse", search_openverse_audio), ("Wikimedia", search_commons_audio)):
+                if sum(1 for r in res if r["source"] not in ("mine", "builtin")) >= limit:
+                    break
+                looked.append(name)
+                try:
+                    res += fn(q)
+                except Exception as e:
+                    errs.append("%s: %s" % (name, str(e)[:80]))
         if kind in ("image", "video"):
             from .. import stock
             from .. import auto_broll as AB

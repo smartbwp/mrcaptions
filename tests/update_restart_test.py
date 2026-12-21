@@ -103,5 +103,14 @@ if os.name == "nt":
         print(log)
         check("new version started" in log, "new exe started")
 
+# a slow or broken internet at startup: the update check stays quiet (no traceback), other errors still show
+import ssl  # noqa: E402
+import urllib.error  # noqa: E402
+check(updater.is_network_error(urllib.error.URLError(ssl.SSLError("_ssl.c:993: The handshake operation timed out"))),
+      "SSL handshake timeout counts as no internet")
+check(updater.is_network_error(TimeoutError()) and updater.is_network_error(ConnectionResetError()),
+      "timeout and dropped connection count as no internet")
+check(not updater.is_network_error(ValueError("bad json")), "a real bug is not hidden")
+
 print("update_restart_test: %d failed" % fails)
 sys.exit(1 if fails else 0)

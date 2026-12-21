@@ -91,6 +91,28 @@ def fake(self=None):
               [n for n in ("ref_btn", "chat_prov", "chat_model", "retry_btn", "meta_lbl", "attach_ctx_cb", "vision_cb",
                            "stop_btn", "chat_box") if getattr(ap, n).isVisibleTo(w)])
         check("chat box and Send are there", ap.inp.isVisibleTo(w) and ap.send_btn.isVisibleTo(w))
+        import contextlib
+        import io
+        import urllib.error
+        from acs import ui as UI
+
+        class _E:
+            def __init__(self):
+                self.got = []
+
+            def emit(self, *a):
+                self.got.append(a)
+
+        class _Br:
+            done, failed = _E(), _E()
+
+        def _slow_net():
+            raise urllib.error.URLError("_ssl.c:993: The handshake operation timed out")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            UI.run_bg(_slow_net, _Br, quiet_net=True).join(5)
+        check("update check on a slow internet: no traceback", "Traceback" not in err.getvalue() and _Br.failed.got,
+              err.getvalue()[-300:])
         for i in range(3):
             w.push_undo()
             w.clips[i]["speed"] = 1.2
@@ -139,6 +161,16 @@ def fake(self=None):
         check("own sound found from the Urdu ask", any("Door Knock wooden" in n for n in names), (texts, names))
         b.skip_all()
         check("Skip all hides every suggestion", not b._card_list())
+        from PySide6.QtWidgets import QCheckBox, QRadioButton
+        d = UB.BrainSettingsDialog(w, b)
+        d.show()
+        QApplication.processEvents()
+        opts = d.findChildren(QCheckBox) + d.findChildren(QRadioButton)
+        cut = [o.text() for o in opts if o.geometry().right() > d.width() - 4 or o.sizeHint().width() > o.width() + 2]
+        check("Brain settings: no option cut off at the right", not cut, cut)
+        px = d.grab().toImage().pixelColor(6, d.height() - 6)
+        check("Brain settings: dark like the app", px.lightness() < 90, px.name())
+        d.close()
         # export doctor
         box_txt = []
 

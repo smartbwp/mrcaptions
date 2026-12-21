@@ -737,12 +737,15 @@ class Bridge(QObject):
 from .notify import missing as notify_missing, notify  # noqa: E402
 
 
-def run_bg(fn, bridge):
+def run_bg(fn, bridge, quiet_net=False):
+    """Run fn on a thread; its result goes to bridge.done, an error to bridge.failed. With quiet_net, a network
+    error (no internet, timeout) is passed on without printing a traceback."""
     def wrap():
         try:
             bridge.done.emit(fn())
         except Exception as e:  # report every error to the UI
-            traceback.print_exc()
+            if not (quiet_net and updater.is_network_error(e)):
+                traceback.print_exc()
             bridge.exc = sys.exc_info()  # kept so a failure report can carry the real stack
             bridge.failed.emit(str(e) or type(e).__name__)
     th = threading.Thread(target=wrap, daemon=True)
@@ -13469,7 +13472,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
         br.done.connect(done)
         br.failed.connect(failed)
         self._upd_bridge = br
-        run_bg(updater.check, br)
+        run_bg(updater.check, br, quiet_net=True)
         if silent and not getattr(self, "_upd_timer", None):  # check again every 6 hours while the app is open
             self._upd_timer = QTimer(self)
             self._upd_timer.timeout.connect(lambda: self.check_updates(silent=True))

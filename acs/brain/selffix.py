@@ -12,6 +12,7 @@ Every fix here touches only MrCaptions' own temp/preview folders or export setti
 import os
 import re
 import shutil
+import tempfile
 import time
 from dataclasses import dataclass, field
 
@@ -30,24 +31,65 @@ MAX_AUTO_TRIES = 3
 
 @dataclass
 class Diagnosis:
-    cause: str                  # disk_full | encoder | memory | file_locked | missing_input | bad_input | unknown
+    cause: str                  # disk_full | encoder | memory | file_locked | folder_locked | missing_input |
+    #                             bad_input | unknown
     reason: str                 # plain words for the user
     fixes: list = field(default_factory=list)   # names of fixes to try, in order
     detail: str = ""            # short technical line (kept for the bug report)
 
 
-def diagnose(err_text="", exc=None):
-    """Turn an FFmpeg stderr tail and/or an exception into a Diagnosis."""
+def _out_of(exc, text, out_path=None):
+    """The file the export was writing: given by the export dialog, or named by the exception."""
+    if out_path:
+        return out_path
+    fn = getattr(exc, "filename", None)
+    return str(fn) if fn else ""
+
+
+def folder_writable(folder):
+    """True when a file can be made in `folder` (it exists and isn't read-only)."""
+    if not folder or not os.path.isdir(folder):
+        return False
+    probe = os.path.join(folder, ".mrc_write_test_%d" % os.getpid())
+    try:
+        with open(probe, "wb") as f:
+            f.write(b"0")
+        os.remove(probe)
+        return True
+    except OSError:
+        return False
+
+
+def writable_folder(avoid=""):
+    """A folder MrCaptions can surely save an export in: Videos, Documents, the home folder, then temp."""
+    home = os.path.expanduser("~")
+    avoid = os.path.normcase(os.path.abspath(avoid)) if avoid else ""
+    for c in (os.path.join(home, "Videos"), os.path.join(home, "Documents"), home, tempfile.gettempdir()):
+        if c and os.path.normcase(os.path.abspath(c)) != avoid and folder_writable(c):
+            return c
+    return None
+
+
+def diagnose(err_text="", exc=None, out_path=None):
+    """Turn an FFmpeg stderr tail and/or an exception into a Diagnosis. `out_path` is the file being exported."""
     text = "%s\n%s" % (err_text or "", exc or "")
     low = text.lower()
+    out = _out_of(exc, text, out_path)
+    out_dir = os.path.dirname(out) if out else ""
+    denied = ("permission denied" in low or "errno 13" in low or "read-only" in low or "access is denied" in low
+              or isinstance(exc, PermissionError))
+    missing = bool(out_path) and ("no such file or directory" in low or isinstance(exc, FileNotFoundError))
+    if out_dir and (denied or missing) and not folder_writable(out_dir):
+        return Diagnosis("folder_locked", "MrCaptions can't save in the folder %s (it is missing or read-only)."
+                         % out_dir, ["other_folder"], _tail(text))
     full = DS.is_disk_full(exc) if (DS and exc is not None) else False
     if full or (DS and DS.is_disk_full(text)) or "no space left" in low:
         drive = getattr(exc, "drive", "") or _drive_in(text)
         where = ("Drive %s" % drive) if drive else "The drive"
         return Diagnosis("disk_full", "%s is full." % where, ["free_old_files", "move_temp"], _tail(text))
     if "permission denied" in low or "being used by another process" in low or "winerror 32" in low:
-        return Diagnosis("file_locked", "The output file is open in another app (a video player?), so it can't be "
-                         "written.", ["new_name"], _tail(text))
+        return Diagnosis("file_locked", "The video file can't be saved. It may be open in another app, like a "
+                         "video player.", ["new_name", "other_folder"], _tail(text))
     if isinstance(exc, MemoryError) or "out of memory" in low or "cannot allocate memory" in low or "enomem" in low or "memoryerror" in low:
         return Diagnosis("memory", "The PC ran out of memory while exporting.", ["lower_size", "cpu_encoder"],
                          _tail(text))
@@ -134,6 +176,7 @@ def retry_settings(diag, export, attempt):
     if attempt > MAX_AUTO_TRIES:
         return None
     new = dict(export)
+    key = "path" if "path" in new or "out" not in new else "out"   # the export file, under either name
     tried = list(export.get("_tried", []))
     for fix in diag.fixes:
         if fix in tried:
@@ -144,8 +187,12 @@ def retry_settings(diag, export, attempt):
             w, h = int(new.get("w") or 0), int(new["h"])
             new["h"] = 720
             new["w"] = int(round(w * 720.0 / h / 2) * 2) if w else 0
-        elif fix == "new_name" and new.get("path"):
-            new["path"] = free_name(new["path"])
+        elif fix == "new_name" and new.get(key):
+            new[key] = free_name(new[key])
+        elif fix == "other_folder" and new.get(key) and writable_folder(os.path.dirname(new[key])):
+            p = os.path.join(writable_folder(os.path.dirname(new[key])),
+                             os.path.basename(new[key]) or "MrCaptions export.mp4")
+            new[key] = free_name(p) if os.path.exists(p) else p
         elif fix in ("free_old_files", "move_temp"):
             pass  # done by the caller with free_old_files / roomiest_folder; the retry itself changes nothing
         else:
@@ -167,6 +214,7 @@ def fix_words(fix, info=None):
         "cpu_encoder": "Switched to the safe CPU encoder",
         "lower_size": "Lowered the export size to 720p",
         "new_name": "Saved under a new name: %s" % os.path.basename(info.get("path", "")),
+        "other_folder": "Saving in %s instead" % os.path.dirname(info.get("path", "")),
     }.get(fix, fix)
 
 

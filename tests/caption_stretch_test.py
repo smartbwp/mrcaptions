@@ -277,17 +277,47 @@ def test_panel():
         w.close()
 
 
+def _guard(limit=240):
+    """Never hang: a box that waits for a click (e.g. something in this PC's own MrCaptions settings) is closed
+    and named, and after `limit` seconds the test stops with the step it was on."""
+    import threading
+    state = {"step": "start"}
+
+    def give_up():
+        print("FAIL timed out after %d s in step: %s" % (limit, state["step"]), flush=True)
+        os._exit(1)
+    t = threading.Timer(limit, give_up)
+    t.daemon = True
+    t.start()
+    if HAVE_QT:
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QApplication
+
+        def close_modal():
+            m = QApplication.activeModalWidget()
+            if m is not None:
+                print("note: closed a box that waited for a click: %s %r" % (
+                    type(m).__name__, (m.windowTitle() or "")[:60]), flush=True)
+                m.reject() if hasattr(m, "reject") else m.close()
+        wd = QTimer()
+        wd.timeout.connect(close_modal)
+        wd.start(500)
+        state["wd"] = wd
+    return state
+
+
 if __name__ == "__main__":
     test_ass()
     test_fast_export_choice()
     if HAVE_QT:
         from PySide6.QtWidgets import QApplication
         app = QApplication.instance() or QApplication([])
-        test_draw()
-        test_size_keeps_lines()
-        test_corner_drag()
-        if "--no-window" not in sys.argv:
-            test_panel()
+        g = _guard()
+        for fn in (test_draw, test_size_keeps_lines, test_corner_drag) + (
+                (test_panel,) if "--no-window" not in sys.argv else ()):
+            g["step"] = fn.__name__
+            print("... %s" % fn.__name__, flush=True)
+            fn()
     else:
         print("SKIP Qt drawing, player and panel checks (no PySide6)")
     print("ALL OK" if ok else "SOME FAILED")

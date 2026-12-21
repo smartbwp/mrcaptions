@@ -17,8 +17,9 @@ WATCHED = {
     "trans": ("transition", lambda v: "%s transition" % v),
     "punch_z": ("auto zoom", lambda v: "auto zoom %d%%" % round(float(v) * 100)),
     "fx": ("effect", lambda v: "the same effect"),
+    "adj": ("colour", lambda v: "the same colour settings"),
 }
-DEFAULTS = {"speed": 1.0, "vol": 1.0, "zoom": None, "trans": None, "punch_z": None, "fx": None}
+DEFAULTS = {"speed": 1.0, "vol": 1.0, "zoom": None, "trans": None, "punch_z": None, "fx": None, "adj": None}
 
 
 def _norm(field, v):
@@ -71,7 +72,7 @@ def suggestions(project, ctx):
     """One Suggestion per ready habit that some clips still lack."""
     store = ctx["store"]
     clips = [c for c in (project.get("clips") or []) if not c.get("blank")]
-    if len(clips) < 2:
+    if not clips:
         return []
     spans = clip_spans(clips)
     ready = {}
@@ -83,10 +84,8 @@ def suggestions(project, ctx):
         return []
     fields = []
     for f, (v, h) in ready.items():
-        used_here = any(_norm(f, c.get(f)) == v for c in clips)
-        # offer what the user did in THIS project; a remembered habit is offered on new projects too
-        if used_here or h.get("remember"):
-            fields.append((f, v))
+        # a habit seen HABIT_MIN times (or switched to "Remember it") is offered in this project and on new ones
+        fields.append((f, v))
     if not fields:
         return []
     done_ids = {c["id"] for c in clips if all(_norm(f, c.get(f)) == v for f, v in fields)}
@@ -95,10 +94,15 @@ def suggestions(project, ctx):
         return []
     talking = [c["id"] for c, s, e in spans if c["id"] not in done_ids and _talking(c, s, e, project.get("caps"))]
     words = describe(fields)
+    if not done_ids:  # a new video: offer what the user usually does
+        times = max(int((store.habit(f, v) or {}).get("count", 0)) for f, v in fields)
+        title = "Use your usual edit on %s?" % ("all %d clips" % len(todo) if len(todo) > 1 else "this video")
+        detail = "You often use %s (%d times so far)." % (words, times)
+    else:
+        title = ("Do the same on the other %d clips?" % len(todo)) if len(todo) > 1 else "Do the same on the last clip?"
+        detail = "You set %s on %d clip%s." % (words, len(done_ids), "" if len(done_ids) == 1 else "s")
     return [Suggestion(
-        "habit", ("Do the same on the other %d clips?" % len(todo)) if len(todo) > 1 else
-        "Do the same on the last clip?",
-        "You set %s on %d clip%s." % (words, len(done_ids), "" if len(done_ids) == 1 else "s"),
+        "habit", title, detail,
         action=("Do it on all %d" % len(todo)) if len(todo) > 1 else "Do it", skip="No",
         data={"fields": fields, "clip_ids": [c["id"] for c in todo], "talking_ids": talking},
     )]

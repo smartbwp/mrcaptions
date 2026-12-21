@@ -93,6 +93,14 @@ st2 = store("habits_new")
 st2.remember_habit("vol", 0.8)
 fresh = [{"id": "n%d" % i, "src": "v.mp4", "in": 0.0, "out": 3.0, "vol": 1.0} for i in range(3)]
 check("remembered habit offered on a new project", len(H.suggestions({"clips": fresh}, {"store": st2})) == 1)
+st3 = store("habits_learned")
+for _i in range(3):
+    H.observe(st3, {"zoom": None}, {"zoom": "in"})
+for _i in range(4):
+    H.observe(st3, {"adj": None}, {"adj": {"b": 15}})
+sg3 = H.suggestions({"clips": [{"id": "n1", "in": 0, "out": 10}]}, {"store": st3, "settings": {}})
+check("edit made 3 times is offered on a new video, colour too", len(sg3) == 1 and
+      ("zoom", "in") in sg3[0].data["fields"] and ("adj", {"b": 15}) in sg3[0].data["fields"], [s.__dict__ for s in sg3])
 
 # ---------------------------------------------------------------- retakes
 rt = [cap("Assalam o alaikum dosto aaj main aapko bataunga", 0), cap("um wait", 4),
@@ -208,6 +216,62 @@ check("own sound found from an Urdu search", res and res[0]["name"] == "Door Kno
 res, looked, errs = FD.search("barish", "sound", [sfxdir], online=False)
 check("offline search looks only on the PC", looked[0] == "My PC" and "Freesound" not in looked and
       any(r["name"] == "rain loop" for r in res), (res, looked))
+
+
+class _Resp:
+    def __init__(self, js, code=200):
+        self.js, self.status_code = js, code
+
+    def json(self):
+        return self.js
+
+
+OV = {"results": [
+    {"id": "a1", "title": "Door knock 3x", "url": "https://cdn.example/knock.mp3", "license": "cc0",
+     "creator": "sam", "duration": 2300, "filetype": "mp3", "foreign_landing_url": "https://freesound.org/s/1/"},
+    {"id": "a2", "title": "Knock (no ads)", "url": "https://cdn.example/k2.mp3", "license": "by-nc", "duration": 2000},
+    {"id": "a3", "title": "Long knocking", "url": "https://cdn.example/k3.mp3", "license": "by", "duration": 600000},
+    {"id": "a4", "title": "Wood knock", "url": "https://cdn.example/k4.wav", "license": "by", "license_version": "4.0",
+     "duration": 1500, "filetype": "wav"}]}
+ov = FD.search_openverse_audio("door knock", get=lambda url, **k: _Resp(OV))
+check("Openverse sounds: no NC licence, nothing over 60 s", [r["id"] for r in ov] == ["a1", "a4"], ov)
+check("licence in plain words", ov[0]["licence"].startswith("Free to use") and "credit" in ov[1]["licence"], ov)
+CM = {"query": {"pages": {"5": {"pageid": 5, "index": 1, "title": "File:Door knock.ogg", "imageinfo": [{
+    "url": "https://upload.wikimedia.org/x/Door_knock.ogg", "descriptionurl": "https://commons.wikimedia.org/x",
+    "extmetadata": {"LicenseShortName": {"value": "CC BY-SA 4.0"}, "Artist": {"value": "<a>Ann</a>"}}}]},
+    "6": {"pageid": 6, "index": 2, "title": "File:Knock.jpg", "imageinfo": [{"url": "https://upload.wikimedia.org/k.jpg"}]}}}}
+cm = FD.search_commons_audio("door knock", get=lambda url, **k: _Resp(CM))
+check("Commons sounds: audio files only, maker kept", len(cm) == 1 and cm[0]["by"] == "Ann" and
+      "CC BY-SA" in cm[0]["licence"], cm)
+got_live = []
+FD.search_openverse_audio, _ov = (lambda q, **k: got_live.append(q) or ov), FD.search_openverse_audio
+FD.search_commons_audio, _cm = (lambda q, **k: cm), FD.search_commons_audio
+try:
+    res, looked, errs = FD.search("darwaze pe dastak", "sound", [], online=True)
+finally:
+    FD.search_openverse_audio, FD.search_commons_audio = _ov, _cm
+check("online sound search needs no key and uses the English words", "Openverse" in looked and
+      got_live == ["door knock"] and any(r["source"] == "openverse_audio" for r in res), (looked, got_live))
+
+
+class _Body:
+    def __init__(self, b):
+        self.b = b
+
+    def read(self):
+        return self.b
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+sdir = tempfile.mkdtemp()
+p = FD.download_sound(ov[0], folder=sdir, opener=lambda req, timeout: _Body(b"ID3fake"))
+check("downloaded sound saved with its credit", os.path.isfile(p) and p.endswith(".mp3") and
+      "Door knock 3x" in open(os.path.join(sdir, "CREDITS.txt"), encoding="utf-8").read(), p)
 check("other words to try", "door knock" in FD.other_words("darwaza khatakna"))
 idea = FD.ideas([cap("koi darwaze pe hai", 8.0)])
 check("sound idea from captions", idea and idea[0][1] == "door knock" and abs(idea[0][0] - 8.4) < 0.01, idea)

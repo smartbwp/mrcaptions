@@ -163,6 +163,14 @@ def main():
     f0, (f1, f2) = pitch(x, SR), formants(x, SR)
     print("source: F0 %.1f Hz, F1 %.0f Hz, F2 %.0f Hz" % (f0, f1, f2))
     rb = VF.has_rubberband(FF)
+    try:  # results depend on the FFmpeg build: say which one this run used
+        import subprocess as _sp
+        ver = _sp.run([FF, "-hide_banner", "-version"], capture_output=True, timeout=20).stdout.decode(
+            "utf-8", "replace").splitlines()[0]
+    except Exception as e:
+        ver = "? (%s)" % e
+    print("FFmpeg used: %s | %s | numpy %s" % (FF, ver, np.__version__))
+    print("(the app always uses its own bin\\ffmpeg; a different FFmpeg on PATH can measure differently)")
     check(rb, "this FFmpeg has Rubber Band (needed for natural voices)")
 
     for key in VF.MODE_KEYS:
