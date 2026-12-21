@@ -3,7 +3,8 @@
 An analyzer is a function `analyze(project, ctx) -> [Suggestion, ...]`:
     project  plain dict: {"clips": [...], "audio": [...], "caps": [...], "duration": float, "path": str}
              (the same dicts the editor saves; analyzers must not change them)
-    ctx      {"settings": dict, "store": BrainStore, "online": bool, "cancel": callable or None}
+    ctx      {"settings": dict, "store": BrainStore, "online": bool, "cancel": callable or None,
+              "deep": bool}  (deep: slow checks that read the media files with FFmpeg may run)
 
 The Brain never applies anything. The UI shows the list; when the user presses a suggestion's button the UI applies
 it through the editor's undo, then calls `brain.decide(s, "kept")`. Skip -> "skipped", Undo afterwards -> "undone",
@@ -54,10 +55,11 @@ class Brain:
     def register(self, name, fn):
         self.analyzers[name] = fn
 
-    def analyze(self, project, settings=None, online=False, cancel=None, only=None):
+    def analyze(self, project, settings=None, online=False, cancel=None, only=None, deep=False):
         """Run analyzers and return suggestions, best first. An analyzer that breaks is skipped (and remembered in
         `errors`), so one bad analyzer never hides the others."""
-        ctx = {"settings": settings or {}, "store": self.store, "online": bool(online), "cancel": cancel}
+        ctx = {"settings": settings or {}, "store": self.store, "online": bool(online), "cancel": cancel,
+               "deep": bool(deep)}
         out, self.errors, self.hidden = [], [], {}
         for name, fn in self.analyzers.items():
             if only and name not in only:

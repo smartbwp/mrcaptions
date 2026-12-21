@@ -1,0 +1,52 @@
+name: Brain shared learning
+
+# Once a day: anonymous brain choices (opt-in) -> brain_shared.json on the brain-data branch, which the app downloads.
+# Needs the POSTHOG_PERSONAL_API_KEY and POSTHOG_PROJECT_ID repository secrets; without them it does nothing.
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: brain-shared
+  cancel-in-progress: false
+
+jobs:
+  aggregate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Add up choices
+        id: agg
+        env:
+          POSTHOG_PERSONAL_API_KEY: ${{ secrets.POSTHOG_PERSONAL_API_KEY }}
+          POSTHOG_PROJECT_ID: ${{ secrets.POSTHOG_PROJECT_ID }}
+        run: |
+          set +e
+          python .github/scripts/brain_shared.py "$RUNNER_TEMP/brain_shared.json"
+          rc=$?
+          if [ $rc -eq 2 ]; then echo "skip=1" >> "$GITHUB_OUTPUT"; exit 0; fi
+          exit $rc
+      - name: Publish on the brain-data branch
+        if: steps.agg.outputs.skip != '1'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin brain-data || true
+          if git rev-parse --verify origin/brain-data >/dev/null 2>&1; then
+            git switch -c brain-data origin/brain-data
+          else
+            git switch --orphan brain-data
+            git rm -rf --quiet . || true
+          fi
+          cp "$RUNNER_TEMP/brain_shared.json" brain_shared.json
+          git add brain_shared.json
+          git diff --cached --quiet && { echo "no change"; exit 0; }
+          git commit -m "Brain shared learning $(date -u +%F)"
+          git push origin brain-data
