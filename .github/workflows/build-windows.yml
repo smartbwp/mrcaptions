@@ -235,7 +235,6 @@ jobs:
             temp/patch_extra.txt
             e2e/*.log
             e2e/*.mp4
-            C:/t/fresh/userdata/update.log
           retention-days: 14
 
       - name: Summary

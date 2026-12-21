@@ -83,7 +83,7 @@ if os.name == "nt":
         check(r.stdout.strip() == "0", "PowerShell parses the script (%s %s)" % (r.stdout.strip(), r.stderr[-200:]))
 
     # 4. really run it: a stand-in "old app" that stays open is ended, files copied, the new exe started
-    with tempfile.TemporaryDirectory() as d:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:  # the started exe may still be closing
         app_dir = os.path.join(d, "app O'Neil")
         upd = os.path.join(d, "upd")
         os.makedirs(os.path.join(app_dir, "userdata"))
