@@ -1,0 +1,698 @@
+"""The AI Brain in the editor: suggestions panel (top of the AI tab), sound / image finder, settings dialog,
+top-bar status chip, and the hooks that let the brain learn from what the user does.
+
+Everything the brain suggests is applied only when the user presses the card's button, through the editor's own
+undo. Pressing Skip, or undoing right after, teaches the brain; so do repeated clip edits and caption corrections.
+"""
+import copy
+import os
+import threading
+
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
+from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel,
+                               QLineEdit, QListWidget, QMessageBox, QPushButton, QRadioButton, QScrollArea,
+                               QSizePolicy, QVBoxLayout, QWidget)
+
+from .brain import analyzers as AN, chat as CH, finder as FD, habits as H, net, selffix, shared
+from .brain.store import BrainStore
+
+GREEN, AMBER, TEXT, SUB, CARD, LINE = "#3EA76A", "#F0B43C", "#F0F2F5", "#969CA4", "#232427", "#34363A"
+CSS = """
+#brainPanel { background: transparent; }
+#brainCard { background: %(card)s; border: 1px solid %(line)s; border-radius: 8px; }
+#brainCard[warn="true"] { border-color: #7A5A1E; }
+#brainTitle { color: %(text)s; font-size: 12.5px; font-weight: 600; }
+#brainSub { color: %(sub)s; font-size: 11px; }
+QPushButton#brainGo { background: %(green)s; color: #08200F; border: none; border-radius: 6px; font-weight: 700;
+                      padding: 4px 10px; min-height: 24px; }
+QPushButton#brainGo:hover { background: #4FBF7F; }
+QPushButton#brainFlat { background: transparent; color: %(sub)s; border: none; font-weight: 600; padding: 4px 6px; }
+QPushButton#brainFlat:hover { color: %(text)s; }
+QPushButton#brainLink { background: transparent; color: %(green)s; border: none; font-weight: 600; padding: 2px 4px; }
+""" % {"card": CARD, "line": LINE, "text": TEXT, "sub": SUB, "green": GREEN}
+
+
+class _Sig(QObject):
+    found = Signal(object)
+    finder = Signal(object)
+    msg = Signal(str)
+    chip = Signal(str, str)
+
+
+_STORE = None
+
+
+def store():
+    """One BrainStore for the whole app (also used by the chat and the export doctor)."""
+    global _STORE
+    if _STORE is None:
+        _STORE = BrainStore()
+    return _STORE
+
+
+def start_shared_update(settings):
+    """Fetch the all-users brain file in the background (a few KB; skipped in PC-only mode)."""
+    if net.mode(settings) == "pc_only":
+        data = shared.load()
+        shared.install(store(), data)
+        return
+
+    def work():
+        data = shared.update()
+        shared.install(store(), data)
+    threading.Thread(target=work, daemon=True).start()
+
+
+def project_of(win):
+    return {"clips": copy.deepcopy(getattr(win, "clips", []) or []),
+            "audio": copy.deepcopy(getattr(win, "aclips", []) or []),
+            "caps": copy.deepcopy(getattr(win, "caps", []) or [])}
+
+
+def decide(s, outcome, settings):
+    store().record(s.kind, outcome)
+    shared.report(s.kind, outcome, settings)
+
+
+class SuggestionCard(QFrame):
+    def __init__(self, s, on_go, on_skip, on_alt=None, parent=None):
+        super().__init__(parent)
+        self.s = s
+        self.setObjectName("brainCard")
+        self.setProperty("warn", "true" if s.level == "warn" else "false")
+        h = QHBoxLayout(self)
+        h.setContentsMargins(10, 8, 8, 8)
+        h.setSpacing(8)
+        txt = QVBoxLayout()
+        txt.setSpacing(2)
+        t = QLabel(s.title)
+        t.setObjectName("brainTitle")
+        t.setWordWrap(True)
+        d = QLabel(s.detail)
+        d.setObjectName("brainSub")
+        d.setWordWrap(True)
+        txt.addWidget(t)
+        if s.detail:
+            txt.addWidget(d)
+        h.addLayout(txt, 1)
+        go = QPushButton(s.action)
+        go.setObjectName("brainGo")
+        go.clicked.connect(lambda: on_go(s))
+        h.addWidget(go, 0, Qt.AlignVCenter)
+        if on_alt is not None:
+            alt = QPushButton("Only talking clips")
+            alt.setObjectName("brainFlat")
+            alt.clicked.connect(lambda: on_alt(s))
+            h.addWidget(alt, 0, Qt.AlignVCenter)
+        sk = QPushButton("Skip")
+        sk.setObjectName("brainFlat")
+        sk.clicked.connect(lambda: on_skip(s))
+        h.addWidget(sk, 0, Qt.AlignVCenter)
+
+
+class BrainPanel(QWidget):
+    """Top of the AI tab: what the brain noticed in this project, and the sound / image finder."""
+
+    def __init__(self, win, parent=None):
+        super().__init__(parent)
+        self.win = win
+        self.brain = AN.default_brain(store())
+        self.sig = _Sig()
+        self.sig.found.connect(self._show)
+        self.sig.finder.connect(self._show_found)
+        self.sig.msg.connect(lambda m: self.status.setText(m))
+        self.sig.chip.connect(self._set_chip)
+        self._busy = False
+        self._applying = False
+        self._undo_mark = None     # (suggestion, undo depth right after applying it)
+        self._seen = {}            # clip id -> watched fields, to notice repeated edits
+        self.setObjectName("brainPanel")
+        self.setStyleSheet(CSS)
+        v = QVBoxLayout(self)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(6)
+
+        top = QHBoxLayout()
+        title = QLabel("AI Brain")
+        title.setStyleSheet("color:%s;font-size:15px;font-weight:700;" % TEXT)
+        self.chip = QLabel("")
+        self.scan_btn = QPushButton("Scan video")
+        self.scan_btn.setObjectName("brainGo")
+        self.scan_btn.setToolTip("Also listen for silences and check music for copyright (takes a few seconds)")
+        self.scan_btn.clicked.connect(lambda: self.refresh(deep=True))
+        top.addWidget(title)
+        top.addStretch(1)
+        top.addWidget(self.chip)
+        top.addWidget(self.scan_btn)
+        v.addLayout(top)
+        hint = QLabel("Learns how you edit. It suggests; it never changes your video on its own.")
+        hint.setObjectName("brainSub")
+        hint.setWordWrap(True)
+        v.addWidget(hint)
+
+        self.cards_w = QWidget()
+        self.cards = QVBoxLayout(self.cards_w)
+        self.cards.setContentsMargins(0, 0, 0, 0)
+        self.cards.setSpacing(6)
+        sa = QScrollArea()
+        sa.setWidgetResizable(True)
+        sa.setFrameShape(QFrame.NoFrame)
+        sa.setWidget(self.cards_w)
+        sa.setMinimumHeight(140)
+        sa.setMaximumHeight(230)
+        v.addWidget(sa)
+
+        # ---- finder
+        fh = QHBoxLayout()
+        self.f_q = QLineEdit()
+        self.f_q.setPlaceholderText("Find a sound or image: darwaza khatakna, barish, lahore...")
+        self.f_q.returnPressed.connect(self.find)
+        self.f_kind = QComboBox()
+        for lbl, k in (("Sound", "sound"), ("Image", "image"), ("Video", "video")):
+            self.f_kind.addItem(lbl, k)
+        fb = QPushButton("Search")
+        fb.setObjectName("brainGo")
+        fb.clicked.connect(self.find)
+        fh.addWidget(self.f_q, 1)
+        fh.addWidget(self.f_kind)
+        fh.addWidget(fb)
+        v.addLayout(fh)
+        self.f_list = QListWidget()
+        self.f_list.setMaximumHeight(150)
+        self.f_list.hide()
+        v.addWidget(self.f_list)
+
+        bot = QHBoxLayout()
+        self.status = QLabel("")
+        self.status.setObjectName("brainSub")
+        self.status.setWordWrap(True)
+        st_btn = QPushButton("Settings")
+        st_btn.setObjectName("brainLink")
+        st_btn.clicked.connect(self.open_settings)
+        bot.addWidget(self.status, 1)
+        bot.addWidget(st_btn)
+        v.addLayout(bot)
+
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(lambda: self.refresh(deep=False))
+        self.update_chip()
+        self._learned_line()
+
+    # ------------------------------------------------------------------ status
+    @property
+    def settings(self):
+        return getattr(self.win, "settings", {}) or {}
+
+    def update_chip(self):
+        settings = dict(self.settings)
+
+        def work():
+            self.sig.chip.emit(*net.status(settings))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _set_chip(self, state, text):
+        col = {"online": GREEN, "offline": AMBER, "pc_only": SUB}[state]
+        self.chip.setText("\u25cf " + text.replace("Brain ", ""))
+        self.chip.setStyleSheet("color:%s;font-size:11px;font-weight:600;padding:2px 8px;border:1px solid %s;"
+                                "border-radius:6px;" % (col, col))
+        btn = getattr(self.win, "brain_btn", None)
+        if btn is not None:
+            btn.setText("\u25cf " + text)
+            btn.setStyleSheet("QPushButton{background:#151F1C;color:%s;border:1px solid %s;border-radius:6px;"
+                              "padding:3px 10px;font-size:11px;font-weight:600;}" % (col, col))
+
+    def _learned_line(self):
+        s = store().summary()
+        self.status.setText("Learned from %d of your choices \u00b7 %d names in your caption dictionary"
+                            % (s["choices"], s["words"]))
+
+    # ------------------------------------------------------------------ suggestions
+    def schedule(self, ms=1500):
+        """Look again a little after the project changed (cheap checks only)."""
+        self._timer.start(ms)
+
+    def refresh(self, deep=False):
+        if self._busy:
+            return
+        self._busy = True
+        self.scan_btn.setEnabled(False)
+        if deep:
+            self.status.setText("Scanning the video...")
+        proj = project_of(self.win)
+        settings = dict(self.settings)
+
+        def work():
+            try:
+                out = self.brain.analyze(proj, settings, online=net.can_use_internet(settings), deep=deep)
+            except Exception:
+                out = []
+            self.sig.found.emit(out)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _show(self, out):
+        self._busy = False
+        self.scan_btn.setEnabled(True)
+        while self.cards.count():
+            it = self.cards.takeAt(0)
+            if it.widget():
+                it.widget().deleteLater()
+        for s in out[:12]:
+            alt = self._go_talking if (s.kind == "habit" and s.data.get("talking_ids")) else None
+            self.cards.addWidget(SuggestionCard(s, self._go, self._skip, alt))
+        if not out:
+            none = QLabel("Nothing to fix right now. Press Scan video for a deeper look.")
+            none.setObjectName("brainSub")
+            none.setWordWrap(True)
+            self.cards.addWidget(none)
+        self.cards.addStretch(1)
+        self._learned_line()
+
+    def _remove_card(self, s):
+        for i in range(self.cards.count()):
+            w = self.cards.itemAt(i).widget()
+            if isinstance(w, SuggestionCard) and w.s.id == s.id:
+                w.hide()
+                w.deleteLater()
+
+    def _skip(self, s):
+        decide(s, "skipped", self.settings)
+        self._remove_card(s)
+        self._learned_line()
+
+    def _go_talking(self, s):
+        s2 = copy.copy(s)
+        s2.data = dict(s.data, clip_ids=s.data.get("talking_ids") or [])
+        self._go(s2)
+
+    def _go(self, s):
+        """Apply one suggestion through the editor's own undo."""
+        w = self.win
+        depth = len(getattr(w, "undo_stack", []))
+        self._applying = True
+        try:
+            done = self._apply(s)
+        except Exception as e:
+            done = False
+            QMessageBox.warning(self, "AI Brain", "Could not do that: %s" % str(e)[:200])
+        finally:
+            self._applying = False
+        if done:
+            decide(s, "kept", self.settings)
+            if len(getattr(w, "undo_stack", [])) > depth:
+                self._undo_mark = (s, len(w.undo_stack))
+            self._remove_card(s)
+            self._remember_clips()
+            self._learned_line()
+
+    def _apply(self, s):
+        w, d = self.win, s.data
+        if s.kind in ("silence", "retake"):
+            w.cut_ranges_words(d["ranges"], "silence_done")
+            return True
+        if s.kind in ("caption_fix", "caption_split", "roman_urdu"):
+            w.push_undo()
+            w.caps = copy.deepcopy(d["caps"])
+            w.caps_changed()
+            return True
+        if s.kind == "habit":
+            w.push_undo()
+            w.clips = H.apply(w.clips, d["fields"], d["clip_ids"])
+            w._seq_changed(keep_player=True)
+            return True
+        if s.kind == "audio_mix":
+            w.push_undo()
+            for a in w.aclips:
+                if a.get("id") == d.get("aclip_id"):
+                    a["music"] = True
+                    a["vol"] = min(float(a.get("vol", 1.0)), 0.35)
+            w._seq_changed(keep_player=True)
+            return True
+        if s.kind == "broll":
+            w.run_auto_broll()  # topic-aware auto B-roll (the brain reads the whole video first)
+            return True
+        if s.kind == "copyright":
+            self.f_kind.setCurrentIndex(0)
+            self.f_q.setText("background music")
+            self.find()
+            return True
+        if s.at is not None and hasattr(w, "seek"):
+            w.seek(float(s.at))
+            if s.kind == "hook" and hasattr(w, "status"):
+                a, b = d.get("range", (s.at, s.at))
+                w.status.setText("Best Reel part: %s to %s. Trim to it, then export as 9:16." % (
+                    AN._fmt(a), AN._fmt(b)))
+            return True
+        return False
+
+    # ------------------------------------------------------------------ learning hooks (called by the editor)
+    def on_undo(self):
+        """The user pressed Undo: if it undid the brain's last change, that is a strong "no"."""
+        m = self._undo_mark
+        if m and len(getattr(self.win, "undo_stack", [])) == m[1] - 1:
+            decide(m[0], "undone", self.settings)
+        self._undo_mark = None
+
+    def _remember_clips(self):
+        self._seen = {c.get("id"): {f: copy.deepcopy(c.get(f)) for f in H.WATCHED}
+                      for c in getattr(self.win, "clips", []) or []}
+
+    def clips_changed(self):
+        """After any change of the clips: note repeated edits (not the brain's own), then look again."""
+        if not self._applying:
+            for c in getattr(self.win, "clips", []) or []:
+                old = self._seen.get(c.get("id"))
+                if old is not None:
+                    H.observe(store(), old, c)
+        self._remember_clips()
+        self.schedule()
+
+    def caption_edited(self, old_text, new_text):
+        """The user corrected a caption: learn each word they replaced (same number of words, few changes)."""
+        a, b = (old_text or "").split(), (new_text or "").split()
+        if len(a) != len(b) or not a:
+            return
+        pairs = [(x, y) for x, y in zip(a, b) if x != y]
+        if 0 < len(pairs) <= 3:
+            for x, y in pairs:
+                if x.lower() != y.lower() or x != y:
+                    store().learn_word(x.strip(".,!?\u06d4\u060c"), y.strip(".,!?\u06d4\u060c"))
+
+    # ------------------------------------------------------------------ chat
+    def chat_ask(self, text):
+        """Handle a chat message on the PC when it's a simple ask. Returns the brain's answer line, or None."""
+        a = CH.local_answer(text, project_of(self.win))
+        if not a:
+            return None
+        it = a["intent"]
+        if it in ("find_sound", "find_image"):
+            self.f_kind.setCurrentIndex(0 if it == "find_sound" else 1)
+            self.f_q.setText(a.get("query") or a.get("english") or "")
+            self.find()
+        elif it == "broll":
+            self.win.run_auto_broll()
+        else:
+            only = {"silence": ["silences"], "hook": ["hook"], "roman_urdu": ["captions"],
+                    "retakes": ["retakes"], "retention": ["retention"]}.get(it)
+            self._run_only(only, deep=(it == "silence"))
+        return a["say"]
+
+    def _run_only(self, only, deep=False):
+        proj = project_of(self.win)
+        settings = dict(self.settings)
+
+        def work():
+            out = self.brain.analyze(proj, settings, deep=deep, only=only)
+            if only == ["captions"] and not any(s.kind == "roman_urdu" for s in out):
+                from . import captools as CT
+                from .brain.suggest import Suggestion
+                out.insert(0, Suggestion("roman_urdu", "Show captions in Roman Urdu", "", action="Switch",
+                                         data={"caps": CT.romanize_caps(proj["caps"])}))
+            self.sig.found.emit(out)
+        self._busy = True
+        threading.Thread(target=work, daemon=True).start()
+
+    def context_note(self):
+        return CH.context_note(store(), project_of(self.win))
+
+    # ------------------------------------------------------------------ finder
+    def find(self):
+        q = self.f_q.text().strip()
+        if not q:
+            return
+        kind = self.f_kind.currentData()
+        w = self.win
+        folders = []
+        try:
+            folders.append(w._broll_root())
+        except Exception:
+            pass
+        try:
+            from . import sfx
+            folders.append(sfx.SOUNDS)
+        except Exception:
+            pass
+        keys = {}
+        for k in ("freesound", "pixabay", "pexels"):
+            try:
+                keys[k] = (self.settings.get("stock_keys") or {}).get(k) or (w._stock_key(k) if k != "freesound" else "")
+            except Exception:
+                keys[k] = ""
+        settings = dict(self.settings)
+        self.f_list.clear()
+        self.f_list.show()
+        self.f_list.addItem("Searching...")
+
+        def work():
+            res, looked, errs = FD.search(q, kind, folders, keys, online=net.can_use_internet(settings))
+            self.sig.finder.emit((q, kind, res, looked, errs))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _show_found(self, payload):
+        q, kind, res, looked, errs = payload
+        self.f_list.clear()
+        if not res:
+            self.f_list.addItem("Nothing found in %s. Try: %s" % (", ".join(looked), ", ".join(FD.other_words(q))))
+            return
+        for r in res[:30]:
+            row = QWidget()
+            h = QHBoxLayout(row)
+            h.setContentsMargins(6, 2, 6, 2)
+            src = {"mine": "My PC", "builtin": "Built-in"}.get(r.get("source", ""), (r.get("source") or "").capitalize())
+            name = QLabel("%s  \u00b7  %s" % (r.get("name") or r.get("title") or "result", src))
+            name.setStyleSheet("color:%s;font-size:11.5px;" % TEXT)
+            lic = QLabel(r.get("licence", ""))
+            lic.setStyleSheet("color:%s;font-size:10.5px;" % (AMBER if "Credit" in r.get("licence", "") else GREEN))
+            add = QPushButton("Add")
+            add.setObjectName("brainGo")
+            add.clicked.connect(lambda _c=False, it=r, k=kind: self._add_found(it, k))
+            h.addWidget(name, 1)
+            h.addWidget(lic)
+            h.addWidget(add)
+            from PySide6.QtWidgets import QListWidgetItem
+            item = QListWidgetItem()
+            item.setSizeHint(row.sizeHint())
+            self.f_list.addItem(item)
+            self.f_list.setItemWidget(item, row)
+        if errs:
+            self.f_list.addItem("Some sites did not answer: " + "; ".join(errs))
+        ideas = FD.ideas(getattr(self.win, "caps", []) or [])
+        if kind == "sound" and ideas:
+            t, en, line = ideas[0]
+            self.f_list.addItem("Brain tip: at %s you say \u201c%s\u201d. A %s sound fits there." % (
+                AN._fmt(t), line[:40], en))
+
+    def _add_found(self, item, kind):
+        w = self.win
+        t = w.cur_t() if hasattr(w, "cur_t") else 0.0
+
+        def work():
+            path = item.get("path")
+            if not path:
+                if item.get("source") == "freesound":
+                    from . import sfx
+                    path = sfx.download(item)
+                elif kind == "image":
+                    from . import stock
+                    path = stock.download_image(item)
+                else:
+                    from . import stock
+                    path = stock.download(item)
+            return path
+        sig = _Sig()
+        sig.msg.connect(lambda p: self._place(p, kind, t))
+        self._add_sig = sig
+
+        def run():
+            try:
+                p = work()
+            except Exception as e:
+                self.sig.msg.emit("Download failed: %s" % str(e)[:120])
+                return
+            if p:
+                sig.msg.emit(p)
+        self.status.setText("Getting %s..." % (item.get("name") or "file"))
+        threading.Thread(target=run, daemon=True).start()
+
+    def _place(self, path, kind, t):
+        w = self.win
+        if kind == "sound":
+            w.add_sfx(path, t)
+        else:
+            w._insert_broll_file(path, start=t)
+        self.status.setText("Added at %s" % AN._fmt(t))
+
+    # ------------------------------------------------------------------ settings
+    def open_settings(self):
+        BrainSettingsDialog(self.win, self).exec()
+        self.update_chip()
+        self._learned_line()
+
+
+class BrainSettingsDialog(QDialog):
+    def __init__(self, win, panel=None):
+        super().__init__(win)
+        self.win, self.panel = win, panel
+        self.setWindowTitle("AI Brain settings")
+        self.setMinimumWidth(560)
+        s = win.settings
+        v = QVBoxLayout(self)
+        v.setSpacing(8)
+
+        def head(t):
+            lb = QLabel(t)
+            lb.setStyleSheet("color:%s;font-weight:700;margin-top:6px;" % GREEN)
+            v.addWidget(lb)
+
+        def sub(t):
+            lb = QLabel(t)
+            lb.setStyleSheet("color:%s;font-size:11px;" % SUB)
+            lb.setWordWrap(True)
+            v.addWidget(lb)
+            return lb
+
+        head("INTERNET")
+        self.r_auto = QRadioButton("Online when the internet works, this PC when not (recommended)")
+        self.r_pc = QRadioButton("PC only, never use the internet")
+        grp = QButtonGroup(self)
+        grp.addButton(self.r_auto)
+        grp.addButton(self.r_pc)
+        (self.r_pc if net.mode(s) == "pc_only" else self.r_auto).setChecked(True)
+        v.addWidget(self.r_auto)
+        v.addWidget(self.r_pc)
+        n_wait = len(net.WaitQueue().pending())
+        if n_wait:
+            sub("%d job(s) are waiting for the internet and will run by themselves." % n_wait)
+
+        head("OFFLINE")
+        try:
+            from .paths import MODELS
+            size = sum(os.path.getsize(os.path.join(r, f)) for r, _d, fs in os.walk(MODELS) for f in fs)
+        except Exception:
+            size = 0
+        sub("Captions, silence cutting, captions fixes and the brain's own checks run on this PC. "
+            "Speech models installed: %d MB." % (size // (1024 * 1024)))
+
+        head("LEARNING")
+        self.c_learn = QCheckBox("Learn from my edits (keep, skip, undo and change choices)")
+        self.c_learn.setChecked(store().learning)
+        v.addWidget(self.c_learn)
+        sm = store().summary()
+        self.learned = sub("What the brain has learned: %d choices, %d edit habits, %d names in caption dictionary, "
+                           "%d lessons from your videos." % (sm["choices"], sm["habits"], sm["words"], sm["lessons"]))
+        self.c_yt = QCheckBox("Learn from my YouTube channel (where viewers leave)")
+        self.c_yt.setChecked(bool(s.get("brain_youtube")))
+        from .brain import youtube as YT
+        if not s.get("brain_youtube_client_id"):
+            self.c_yt.setEnabled(False)
+            self.c_yt.setToolTip("Needs MrCaptions' Google sign-in, which is not set up yet")
+        v.addWidget(self.c_yt)
+        _ = YT
+
+        head("SHARING AND FIXES")
+        self.c_share = QCheckBox("Share anonymous counts to help every user's brain")
+        self.c_share.setChecked(bool(s.get("brain_share_counts", False)))
+        v.addWidget(self.c_share)
+        sub("Only how often each kind of suggestion is kept or skipped. No video, names or captions.")
+        self.c_fix = QCheckBox("Fix failed exports by itself")
+        self.c_fix.setChecked(bool(s.get("brain_selffix", True)))
+        v.addWidget(self.c_fix)
+        sub("Frees MrCaptions' own old temp files when the drive is full, then tries the export again once.")
+        rh = QHBoxLayout()
+        rh.addWidget(QLabel("Send bug reports to MrCaptions:"))
+        self.rep = QComboBox()
+        for lbl, k in (("Ask each time", "ask"), ("Always", "always"), ("Never", "never")):
+            self.rep.addItem(lbl, k)
+        self.rep.setCurrentIndex(max(0, self.rep.findData(s.get("brain_bug_reports", "ask"))))
+        rh.addWidget(self.rep)
+        rh.addStretch(1)
+        v.addLayout(rh)
+
+        bh = QHBoxLayout()
+        forget = QPushButton("Forget everything")
+        forget.setStyleSheet("QPushButton{color:#E65550;border:1px solid #E65550;border-radius:6px;padding:5px 12px;}")
+        forget.clicked.connect(self._forget)
+        ok = QPushButton("Done")
+        ok.setObjectName("brainGo")
+        ok.setStyleSheet(CSS)
+        ok.clicked.connect(self._save)
+        bh.addWidget(forget)
+        bh.addStretch(1)
+        bh.addWidget(ok)
+        v.addLayout(bh)
+        self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
+
+    def _forget(self):
+        if QMessageBox.question(self, "Forget everything",
+                                "Delete everything the brain learned on this PC? This can't be undone.") \
+                == QMessageBox.Yes:
+            store().forget_all()
+            self.learned.setText("What the brain has learned: nothing yet.")
+
+    def _save(self):
+        s = self.win.settings
+        s["brain_net_mode"] = "pc_only" if self.r_pc.isChecked() else "auto"
+        s["brain_youtube"] = self.c_yt.isChecked()
+        s["brain_share_counts"] = self.c_share.isChecked()
+        s["brain_selffix"] = self.c_fix.isChecked()
+        s["brain_bug_reports"] = self.rep.currentData()
+        store().set_learning(self.c_learn.isChecked())
+        try:
+            from .ui import save_settings
+            save_settings(s)
+        except Exception:
+            pass
+        self.accept()
+
+
+# ---------------------------------------------------------------------------- export doctor
+def export_failed(dlg, message, exc=None):
+    """Called by the export dialog when an export fails. Shows the cause in plain words, does the safe fixes
+    the user allowed, and offers to try again. Returns True when it retried by itself."""
+    win = dlg.win
+    s = getattr(win, "settings", {}) or {}
+    exc_v = exc[1] if exc else None
+    diag = selffix.diagnose(message or "", exc_v)
+    done = []
+    if diag.cause == "disk_full" and s.get("brain_selffix", True):
+        try:
+            from .paths import TEMP
+            n, freed = selffix.free_old_files([TEMP], older_than=6 * 3600)
+            if freed:
+                done.append(selffix.fix_words("free_old_files", {"freed": freed}))
+        except Exception:
+            pass
+    tried = getattr(dlg, "_brain_retried", False)
+    if done and not tried and s.get("brain_selffix", True):
+        dlg._brain_retried = True
+        if hasattr(dlg, "msg"):
+            dlg.msg.setText("Brain: %s %s. Trying again..." % (diag.reason, "; ".join(done)))
+        QTimer.singleShot(600, lambda: dlg.go.click())
+        return True
+    dlg._brain_retried = False
+    box = QMessageBox(QMessageBox.Warning, "Export stopped", "", QMessageBox.NoButton,
+                      dlg if isinstance(dlg, QWidget) else win)
+    lines = ["Why: " + diag.reason] + ["\u2713 " + d for d in done]
+    if diag.cause == "file_locked":
+        lines.append("Close the video in your player, or export under a new name.")
+    elif diag.cause == "missing_input":
+        lines.append("Put the file back where it was, or replace it in the project.")
+    elif diag.cause == "bad_input":
+        lines.append("Download that file again, or remove it from the project.")
+    elif diag.cause in ("encoder", "memory", "unknown"):
+        lines.append("Try again with a lower export size, or close other apps.")
+    box.setText("\n".join(lines))
+    again = box.addButton("Try again", QMessageBox.AcceptRole)
+    send = None if s.get("brain_bug_reports", "ask") == "never" else box.addButton("Send bug report",
+                                                                                   QMessageBox.ActionRole)
+    box.addButton("Close", QMessageBox.RejectRole)
+    box.exec()
+    if send is not None and box.clickedButton() is send:
+        from . import __version__
+        rep = selffix.bug_report(diag, done, __version__)
+        ok = selffix.send_report(rep, s, asked_yes=True)
+        if hasattr(dlg, "msg"):
+            dlg.msg.setText("Bug report sent. Thank you." if ok else "The report could not be sent.")
+    elif box.clickedButton() is again:
+        QTimer.singleShot(200, lambda: dlg.go.click())
+    return False
