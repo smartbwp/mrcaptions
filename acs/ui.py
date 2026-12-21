@@ -954,6 +954,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
         QTimer.singleShot(4000, self, lambda: self.check_updates(silent=True))
         QTimer.singleShot(1500, self, self._check_tools)
         QTimer.singleShot(1200, self, self._offer_shortcut)
+        QTimer.singleShot(2500, self, self._check_drop_admin)
         from .system_guardian import GUARDIAN
         from .recovery_manager import RECOVERY
         self._guardian_dlg = None
@@ -2475,11 +2476,36 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
         self._show_layers()
 
     def _tl_dropped(self, paths, row, t):
-        if row == "s":
+        if row == "s" and (self.clips or self.aclips):
             for p in paths:
                 self.add_sfx(p, t)
             return
+        if row == "s":  # a sound dropped on the SFX row of an empty edit: it starts the edit (it was refused)
+            row = "a"
         self.add_media(paths, row, t)
+
+    def _check_drop_admin(self):
+        from .dropcheck import is_elevated
+        if is_elevated():
+            notify(self, tr("drop_fail_title"), tr("drop_admin"), "warn", key="drop_admin", timeout=20000)
+
+    def _drop_not_files(self, _urls):
+        notify(self, tr("drop_fail_title"), tr("drop_not_file"), "warn", key="drop_fail")
+
+    def _report_unreadable(self, bad):
+        """One card for the files that could not go on the timeline: [(path, code, FFmpeg's words)]."""
+        if not bad:
+            return
+        lines = []
+        for p, code, detail in bad[:4]:
+            why = tr("drop_fail_" + code) if code else tr("drop_fail_nosound")
+            lines.append("%s: %s%s" % (os.path.basename(p), why, (" (%s)" % detail[:120]) if detail else ""))
+        if len(bad) > 4:
+            lines.append("+%d" % (len(bad) - 4))
+        if any(code in ("empty", "nosound", "nolen", "locked") for _p, code, _d in bad):
+            lines.append(tr("drop_fail_tip"))
+        notify(self, tr("drop_fail_title"), "\n".join(lines), "error", key="drop_fail")
+        self.status.setText("⚠ " + tr("drop_fail_title") + ": " + ", ".join(os.path.basename(p) for p, _c, _d in bad[:3]))
 
     def _show_layers(self):
         """Scrolls the timeline so the video tracks and the main track are in view."""
@@ -2532,17 +2558,19 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
         run_bg(lambda: sfx.download(d), br)
 
     def _sfx_info(self, path):
-        cache = self.__dict__.setdefault("_sfx_infos", {})
-        if path not in cache:
-            cache[path] = media.probe(path)
-        return cache[path]
+        # media.probe keeps its own cache per file size + time, so a re-saved sound is read again (a cache by name
+        # here kept a file's first read for good: one probed while still saving never went on the SFX row)
+        return media.probe(path)
 
     def add_sfx(self, path, t, kind="user", vol=None, push=True, refresh=True):
         if not self.clips and not self.aclips:
             QMessageBox.information(self, tr("app"), tr("no_media"))
             return
         info = self._sfx_info(path)
-        if not info.get("has_audio"):
+        if not info.get("has_audio") or (info.get("duration") or 0) <= 0:
+            if kind == "user":  # a file the user dropped / picked (auto sounds are the app's own)
+                code, detail = media.unreadable_reason(path, info)
+                self._report_unreadable([(path, code or "nosound", detail)])
             return
         if push:
             self.push_undo()
@@ -7512,6 +7540,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
         self.tl.item_picked.connect(self._item_picked)
         self.tl.clips_edited.connect(self._clips_edited)
         self.tl.files_dropped.connect(self._tl_dropped)
+        self.tl.drop_refused.connect(self._drop_not_files)
         self.tl.blade.connect(self._blade_split)
         self.tl.markers_about.connect(self.push_undo)
         self.tl.markers_changed.connect(lambda: (self._markers().sort(key=lambda m: m["t"]), self.autosave()))
@@ -8194,7 +8223,18 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
             self.to_bin(ps)
 
     def to_bin(self, paths):
+        bad = [(p, "gone", "") for p in paths if p and not os.path.isfile(p)]
         paths = [p for p in paths if p and os.path.isfile(p)]
+        if paths:
+            media.probe_many(paths)
+        for p in list(paths):
+            if os.path.splitext(p)[1].lower() in (".srt", ".acsproj"):
+                continue
+            code, detail = media.unreadable_reason(p)
+            if code:  # a damaged / empty / unreadable file: say so, and keep it out of Media
+                bad.append((p, code, detail))
+                paths.remove(p)
+        self._report_unreadable(bad)
         if not paths:
             return
         self.settings["last_dir"] = os.path.dirname(paths[0])
@@ -8211,7 +8251,8 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
         """A new edit made of this one file."""
         info = media.probe(path)
         if info["duration"] <= 0 and not info["has_audio"]:
-            QMessageBox.warning(self, tr("app"), "Cannot read: " + path)
+            code, detail = media.unreadable_reason(path, info)
+            self._report_unreadable([(path, code or "nosound", detail)])
             return
         self.settings["last_dir"] = os.path.dirname(path)
         save_settings(self.settings)
@@ -8242,8 +8283,10 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
         """Files onto the edit. row "v" = main track at the clip boundary nearest t, "end" = end of the main track,
         "a" = extra audio track at t, "auto" = video files to the end of the main track, audio files under the
         video at the playhead (or a new edit when nothing is open yet)."""
+        bad = [(p, "gone", "") for p in paths if p and not os.path.isfile(p)]
         paths = [p for p in paths if p and os.path.isfile(p)]
         if not paths:
+            self._report_unreadable(bad)
             return
         media.probe_many(paths)  # fills the probe cache in parallel; the loop below then reads it instantly
         if not self.clips and not self.aclips and row in ("auto", "v", "end"):
@@ -8273,7 +8316,8 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
         cur_o = 0.0 if (not self.clips and not self.aclips and t is None) else (self.cur_t() if t is None else t)
         for p in paths:
             info = media.probe(p)
-            if info["duration"] <= 0:
+            if info["duration"] <= 0 or not (info.get("has_audio") or info.get("has_video")):
+                bad.append((p,) + (media.unreadable_reason(p, info) if p else ("nosound", "")))
                 continue
             self._bin_add(p)
             if info.get("has_video") and not info.get("image") and (info.get("height") or 0) > 720:
@@ -8312,6 +8356,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
                             break
                 self.clips.insert(k, Q.make_clip(p, info))
             added += 1
+        self._report_unreadable([b if b[1] else (b[0], "nolen", "") for b in bad])
         if not added:
             self.undo_stack.pop()
             return

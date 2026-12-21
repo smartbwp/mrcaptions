@@ -1439,6 +1439,7 @@ class Timeline(QWidget):
     clips_about = Signal()             # before a clip drag changes anything
     clips_edited = Signal()            # after a clip drag
     files_dropped = Signal(list, str, float)  # paths, "v" / "a", time
+    drop_refused = Signal(list)  # a drop with no file on this PC in it (a web link, a file inside a zip...)
     trans_clicked = Signal(int)        # click on a transition badge: the clip whose start is that cut
     trans_obj_clicked = Signal(str, int)  # ("v"|"a", idx) click on V1 or V2+ overlay transition badge
     trans_dropped = Signal(int, str)   # drop a transition from library onto cut index `i`, tid
@@ -4305,35 +4306,51 @@ class Timeline(QWidget):
     AUDIO_EXT = (".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".wma")
 
     def _drag_files(self, md):
-        """The dragged files: [(path, kind "video" / "image" / "audio", seconds)] (probed once per drag)."""
+        """The dragged files: [(path, kind "video" / "image" / "audio", seconds)], worked out once per drag.
+        Nothing is probed here (FFprobe in the middle of a drag froze the window, and on slow disks Windows could
+        drop the drag): a file probed before gives its real kind and length, any other one is guessed from its
+        extension and probed in the background, so the drop itself finds it ready."""
         paths = [u.toLocalFile() for u in md.urls() if u.isLocalFile()]
         key = tuple(paths)
         if getattr(self, "_dkey", None) != key:
+            from . import media
             from . import sequence as Q
-            out = []
+            out, todo = [], []
             for p in paths:
                 ext = os.path.splitext(p)[1].lower()
-                try:
-                    from . import media
-                    info = media.probe(p)
-                    if info.get("image"):
-                        out.append((p, "image", Q.IMAGE_LEN))
-                        continue
-                    d = float(info.get("duration") or 0)
-                    if info.get("has_video"):
-                        kind = "video"
-                    elif info.get("has_audio"):
-                        kind = "audio"
-                    else:
-                        kind = "audio" if ext in self.AUDIO_EXT else "video"
-                except Exception:
+                info = media.cached_probe(p)
+                if info is None:
+                    todo.append(p)
                     if Q.is_image(p):
                         out.append((p, "image", Q.IMAGE_LEN))
-                        continue
-                    d, kind = 5.0, "audio" if ext in self.AUDIO_EXT else "video"
-                out.append((p, kind, d))
+                    else:
+                        out.append((p, "audio" if ext in self.AUDIO_EXT else "video", 5.0))
+                    continue
+                if info.get("image"):
+                    out.append((p, "image", Q.IMAGE_LEN))
+                    continue
+                kind = "video" if info.get("has_video") else ("audio" if info.get("has_audio") or ext in self.AUDIO_EXT
+                                                               else "video")
+                out.append((p, kind, float(info.get("duration") or 0) or 5.0))
+            if todo:
+                threading.Thread(target=lambda ps=todo: media.probe_many(ps), daemon=True).start()
             self._dkey, self._dfiles = key, out
         return self._dfiles
+
+    @staticmethod
+    def _take_drop(e):
+        """Accept a file drop as a copy. A source that does not offer copy gets link: never move, since with move
+        Explorer deletes the user's file once the drop is done."""
+        acts = e.possibleActions()
+        if acts & Qt.CopyAction:
+            e.setDropAction(Qt.CopyAction)
+        elif acts & Qt.LinkAction:
+            e.setDropAction(Qt.LinkAction)
+        else:
+            e.ignore()
+            return False
+        e.accept()
+        return True
 
     def _drop_row(self, y, files):
         """Where the dragged files go: any row accepts any media type (respecting only track locks)."""
@@ -4498,8 +4515,13 @@ class Timeline(QWidget):
             return 0, self.x_of(sts[0])
         return min(cands, key=lambda item: abs(item[1] - x))
 
+    @staticmethod
+    def _virtual_files(md):
+        """Files that are not on disk yet (dragged out of a zip, Outlook, a phone): Windows sends their names only."""
+        return any("FileGroupDescriptor" in f for f in md.formats())
+
     def dragEnterEvent(self, e):
-        if e.mimeData().hasFormat(self.TRANS_MIME) or e.mimeData().hasFormat(self.FX_MIME) or e.mimeData().hasFormat(self.TEXT_MIME) or e.mimeData().hasFormat(self.STICKER_MIME) or e.mimeData().hasUrls():
+        if e.mimeData().hasFormat(self.TRANS_MIME) or e.mimeData().hasFormat(self.FX_MIME) or e.mimeData().hasFormat(self.TEXT_MIME) or e.mimeData().hasFormat(self.STICKER_MIME) or e.mimeData().hasUrls() or self._virtual_files(e.mimeData()):
             self._dkey = None
             e.acceptProposedAction()
 
@@ -4576,9 +4598,14 @@ class Timeline(QWidget):
             e.accept()
             return
         if not e.mimeData().hasUrls():
+            if self._virtual_files(e.mimeData()):
+                self._take_drop(e)  # the drop says why it cannot go on
             return
         files = self._drag_files(e.mimeData())
-        if not files:
+        if not files:  # a web link or a file inside a zip: the drop says why it cannot go on
+            self.drop_hint = None
+            self.update()
+            self._take_drop(e)
             return
         row = self._drop_row(e.position().y(), files)
         dur = sum(d for _p, _k, d in files) or 3.0
@@ -4591,7 +4618,7 @@ class Timeline(QWidget):
                     break
         else:
             x = max(self.x_of(0), e.position().x())
-            if self.snap:
+            if self.snapping:
                 x = self.x_of(self.snap_move(self.t_of(x), dur))
             if row.startswith("o") and int(row[1:]) <= self.ntracks:  # that track is busy there: one track up
                 t0, k = self.t_of(x), int(row[1:])
@@ -4601,8 +4628,7 @@ class Timeline(QWidget):
         name = os.path.basename(files[0][0]) + ("  +%d" % (len(files) - 1) if len(files) > 1 else "")
         self.drop_hint = (row, x, dur * self.pps, name)
         self.update()
-        e.setDropAction(Qt.CopyAction)
-        e.accept()
+        self._take_drop(e)
 
     def dragLeaveEvent(self, e):
         self.drop_hint = None
@@ -4695,14 +4721,17 @@ class Timeline(QWidget):
         self.drop_hint = None
         self.update()
         if not paths:
+            if e.mimeData().hasUrls() or self._virtual_files(e.mimeData()):
+                self._take_drop(e)
+                self.drop_refused.emit([u.toString() for u in e.mimeData().urls()][:3])
             return
         if not hint:
             files = self._drag_files(e.mimeData())
             hint = (self._drop_row(e.position().y(), files), e.position().x(), 0, "")
         row = hint[0]
         t = max(0.0, self.t_of(hint[1]))
-        e.setDropAction(Qt.CopyAction)
-        e.accept()
+        if not self._take_drop(e):
+            return
         self.files_dropped.emit(paths, row, t)
 
     def sizeHint(self):
@@ -4830,9 +4859,63 @@ class TrackHeads(QWidget):
         tl.heads = self
         self.setFixedWidth(self.W)
         self.setMouseTracking(True)
+        self.setAcceptDrops(True)  # a file dropped on a track's name goes on that track (it went to Media only)
         self.hover = None
         scroll.verticalScrollBar().valueChanged.connect(lambda _v: self.update())
         self._tips = {"lock": "track_lock", "hide": "track_hide", "mute": "track_mute", "solo": "track_solo"}
+
+    # ------------------------------------------------------------------ files dropped on a track's name
+    def _drop_target(self, e):
+        """(paths, row, time) for files dragged over a track's name: that track, at the playhead."""
+        md = e.mimeData()
+        paths = [u.toLocalFile() for u in md.urls() if u.isLocalFile()] if md.hasUrls() else []
+        if not paths:
+            return None
+        tl = self.tl
+        files = tl._drag_files(md)
+        row = tl._drop_row(e.position().y() + self.scroll.verticalScrollBar().value(), files)
+        return paths, files, row, max(0.0, float(getattr(tl, "t", 0.0) or 0.0))
+
+    def dragEnterEvent(self, e):
+        self.tl._dkey = None
+        if e.mimeData().hasUrls() or self.tl._virtual_files(e.mimeData()):
+            e.acceptProposedAction()
+        else:
+            e.ignore()
+
+    def dragMoveEvent(self, e):
+        tgt = self._drop_target(e)
+        if tgt is None:
+            self.tl.drop_hint = None
+            self.tl.update()
+            if e.mimeData().hasUrls() or self.tl._virtual_files(e.mimeData()):
+                self.tl._take_drop(e)
+            else:
+                e.ignore()
+            return
+        paths, files, row, t = tgt
+        dur = sum(d for _p, _k, d in files) or 3.0
+        name = os.path.basename(paths[0]) + ("  +%d" % (len(paths) - 1) if len(paths) > 1 else "")
+        self.tl.drop_hint = (row, self.tl.x_of(t), dur * self.tl.pps, name)
+        self.tl.update()
+        self.tl._take_drop(e)
+
+    def dragLeaveEvent(self, e):
+        self.tl.drop_hint = None
+        self.tl.update()
+
+    def dropEvent(self, e):
+        self.tl.drop_hint = None
+        self.tl.update()
+        tgt = self._drop_target(e)
+        if tgt is None:
+            if e.mimeData().hasUrls() or self.tl._virtual_files(e.mimeData()):
+                self.tl._take_drop(e)
+                self.tl.drop_refused.emit([u.toString() for u in e.mimeData().urls()][:3])
+            return
+        paths, _files, row, t = tgt
+        if self.tl._take_drop(e):
+            self.tl.files_dropped.emit(paths, row, t)
 
     def _what(self, key):
         return self.WHAT.get(key, ("lock", "hide", "mute", "solo"))

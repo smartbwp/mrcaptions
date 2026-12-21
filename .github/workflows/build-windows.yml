@@ -87,6 +87,23 @@ jobs:
           }
           if ($fail) { throw "$fail test file(s) failed" }
 
+      - name: Drag and drop of sound files (Windows FFmpeg, Unicode names)
+        id: droptest
+        continue-on-error: true
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          $env:PATH = "$PWD\bin;$env:PATH"
+          $p = Start-Process .venv\Scripts\python.exe -ArgumentList "tests\audio_drop_test.py" -NoNewWindow -PassThru `
+                 -RedirectStandardOutput "temp\audio_drop_test.out" -RedirectStandardError "temp\audio_drop_test.err"
+          $done = $p.WaitForExit(900000)
+          if (-not $done) { $p.Kill() }
+          Get-Content "temp\audio_drop_test.out" | Select-String -Pattern "^(OK|FAIL|SKIP|ALL|SOME|window|modal)"
+          Get-Content "temp\audio_drop_test.err" | Select-Object -Last 60
+          if (-not $done) { throw "TIMEOUT audio_drop_test" }
+          if ($p.ExitCode) { throw "audio_drop_test failed (exit $($p.ExitCode))" }
+
       - name: Build the app (PyInstaller + FFmpeg)
         shell: pwsh
         run: |
