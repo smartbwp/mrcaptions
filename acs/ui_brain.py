@@ -567,8 +567,8 @@ class BrainPanel(QWidget):
             lic = QLabel(r.get("licence", ""))
             lic.setWordWrap(True)
             lic.setStyleSheet("color:%s;font-size:10.5px;" % (
-                AMBER if ("credit" in r.get("licence", "").lower() or "check" in r.get("licence", "").lower())
-                else GREEN))
+                AMBER if any(k in r.get("licence", "").lower() for k in ("credit the maker", "credit needed", "check"))
+                else GREEN))  # amber only when the user has to do something (give credit, check the licence)
             add = QPushButton("Add to video")
             add.setObjectName("brainGo")
             add.clicked.connect(lambda _c=False, it=r, k=kind: self._add_found(it, k))
