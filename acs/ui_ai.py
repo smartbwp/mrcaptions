@@ -535,7 +535,8 @@ class AIEditorPanel(QWidget):
         cl.setSpacing(6)
         from .ui_brain import BrainPanel, start_shared_update
         self.brain = BrainPanel(win, chat_w)
-        cl.addWidget(self.brain)
+        cl.addWidget(self.brain, 1)
+        bl_ = self.brain.chat_layout  # the chat lives on the Brain's own Chat page (full height, never hidden)
         start_shared_update(getattr(win, "settings", {}) or {})
 
         # Active Provider & Model Bar + Session controls
@@ -569,16 +570,16 @@ class AIEditorPanel(QWidget):
         self.chat_box = QPlainTextEdit()
         self.chat_box.setObjectName("aiMsgBox")
         self.chat_box.setReadOnly(True)
-        cl.addWidget(self.chat_box, 1)
-        self._chat_space = QWidget()  # takes the space while the chat is empty (the empty box is hidden)
-        cl.addWidget(self._chat_space, 1)
+        self.chat_box.setPlaceholderText("Ask the Brain about your video, in any language. Its answers show "
+                                         "here in full; scroll for older ones.")
+        bl_.addWidget(self.chat_box, 1)
 
         # Edit Plan Preview Card
         self.plan_card = AIEditPlanWidget(self)
         self.plan_card.apply_clicked.connect(self._apply_pending_plan)
         self.plan_card.edit_clicked.connect(self._edit_pending_plan)
         self.plan_card.discard_clicked.connect(self._discard_pending_plan)
-        cl.addWidget(self.plan_card)
+        bl_.addWidget(self.plan_card)
 
         # Suggested command chips + prominent 1-click Reference Video Style Clone button
         sug_row = QHBoxLayout()
@@ -641,7 +642,7 @@ class AIEditorPanel(QWidget):
         rbl.addWidget(self.ref_lbl, 1)
         rbl.addWidget(ref_clr)
         self.ref_bar.hide()
-        cl.addWidget(self.ref_bar)
+        bl_.addWidget(self.ref_bar)
 
         # Input box + Send/Stop/Retry
         self.inp = QPlainTextEdit()
@@ -676,8 +677,8 @@ class AIEditorPanel(QWidget):
         act_row.addStretch(1)
         act_row.addWidget(self.stop_btn)
         act_row.addWidget(self.send_btn)
-        cl.addWidget(self.inp)
-        cl.addLayout(act_row)
+        bl_.addWidget(self.inp)
+        bl_.addLayout(act_row)
         self.stack.addWidget(chat_w)
 
         # ---- Page 1: Provider Settings ----
@@ -1719,8 +1720,6 @@ class AIEditorPanel(QWidget):
 
     def _render_conversation(self):
         msgs = self.convs.active().get("messages") or []
-        self.chat_box.setVisible(bool(msgs))
-        self._chat_space.setVisible(not msgs)
         self.clear_chat_btn.setVisible(bool(msgs))
         if not msgs:
             self.chat_box.setPlainText("")
@@ -1799,6 +1798,8 @@ class AIEditorPanel(QWidget):
         txt = self.inp.toPlainText().strip()
         if not txt or self._busy:
             return
+        if getattr(self, "brain", None):
+            self.brain.show_page(2)  # the answer shows on the Chat page
         # simple asks ("B-roll laga do", "darwaze ki awaz dhoondo") are done by the brain on this PC, no AI key needed
         said = self.brain.chat_ask(txt) if getattr(self, "brain", None) else None
         if said:

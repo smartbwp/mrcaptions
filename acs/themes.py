@@ -135,7 +135,10 @@ QWidget#playerHdr {{ background: {s['player']}; border-bottom: 1px solid {s['lin
 QFrame#panelDetails {{ background: {s['right']}; border: 1px solid {s['line']}; }}
 QFrame#panelTimeline {{ background: {s['tl']}; border: 1px solid {s['line']}; }}
 QFrame#panel {{ background: {s['left']}; border: 1px solid {s['line']}; }}
+QFrame#panelLeft, QFrame#panelPlayer, QFrame#panelDetails, QFrame#panelTimeline {{ border-radius: 8px; }}
 QSplitter::handle {{ background: {s['app']}; }}
+QSplitter::handle:hover {{ background: {t.get('accent', '#3EA76A')}; }}
+QLabel#time {{ color: {t.get('accent', '#3EA76A')}; }}
 """
 
 

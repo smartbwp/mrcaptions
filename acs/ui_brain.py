@@ -10,7 +10,7 @@ import os
 import threading
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
-from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel,
+from PySide6.QtWidgets import (QStackedWidget, QButtonGroup, QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel,
                                QLineEdit, QListWidget, QMessageBox, QPushButton, QRadioButton, QScrollArea,
                                QSizePolicy, QVBoxLayout, QWidget)
 
@@ -30,6 +30,10 @@ QPushButton#brainGo:hover { background: #4FBF7F; }
 QPushButton#brainFlat { background: transparent; color: %(sub)s; border: none; font-weight: 600; padding: 4px 6px; }
 QPushButton#brainFlat:hover { color: %(text)s; }
 QPushButton#brainLink { background: transparent; color: %(green)s; border: none; font-weight: 600; padding: 2px 4px; }
+QPushButton#brainSeg { background: %(card)s; color: %(sub)s; border: 1px solid %(line)s; border-radius: 6px;
+                       font-weight: 600; padding: 4px 6px; }
+QPushButton#brainSeg:checked { background: #173323; color: %(green)s; border-color: %(green)s; }
+QPushButton#brainSeg:hover { color: %(text)s; }
 """ % {"card": CARD, "line": LINE, "text": TEXT, "sub": SUB, "green": GREEN}
 
 
@@ -176,6 +180,8 @@ class BrainPanel(QWidget):
         self._seen = {}            # clip id -> watched fields, to notice repeated edits
         self.setObjectName("brainPanel")
         self.setStyleSheet(CSS)
+        # One simple, full layout: a title row, three big buttons (Suggestions / Find / Chat) and one page at a
+        # time that gets all the height, so a search or a chat answer never pushes another part out of sight.
         v = QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(6)
@@ -198,16 +204,36 @@ class BrainPanel(QWidget):
         self.skip_all_btn.hide()
         top.addWidget(self.chip)
         v.addLayout(top)
+
+        seg = QHBoxLayout()
+        seg.setSpacing(4)
+        self.seg_btns = []
+        for i, name in enumerate(("Suggestions", "Find", "Chat")):
+            b = QPushButton(name)
+            b.setObjectName("brainSeg")
+            b.setCheckable(True)
+            b.setMinimumHeight(30)
+            b.clicked.connect(lambda _c=False, k=i: self.show_page(k))
+            seg.addWidget(b, 1)
+            self.seg_btns.append(b)
+        v.addLayout(seg)
+        self.pages = QStackedWidget()
+        v.addWidget(self.pages, 1)
+
+        # ---- page 0: suggestions
+        sp = QWidget()
+        sv = QVBoxLayout(sp)
+        sv.setContentsMargins(0, 0, 0, 0)
+        sv.setSpacing(6)
         hint = QLabel("The Brain looks at your video and suggests fixes. Nothing changes until you press a button.")
         hint.setObjectName("brainSub")
         hint.setWordWrap(True)
-        v.addWidget(hint)
+        sv.addWidget(hint)
         row2 = QHBoxLayout()  # own row, so a narrow panel never cuts these buttons off
         row2.addWidget(self.scan_btn)
         row2.addStretch(1)
         row2.addWidget(self.skip_all_btn)
-        v.addLayout(row2)
-
+        sv.addLayout(row2)
         self.cards_w = QWidget()
         self.cards = QVBoxLayout(self.cards_w)
         self.cards.setContentsMargins(0, 0, 0, 0)
@@ -217,11 +243,15 @@ class BrainPanel(QWidget):
         sa.setFrameShape(QFrame.NoFrame)
         sa.setWidget(self.cards_w)
         sa.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)  # cards fit the width; they never scroll sideways
-        sa.setMinimumHeight(140)
-        sa.setMaximumHeight(230)
-        v.addWidget(sa)
+        sa.setMinimumHeight(80)
+        sv.addWidget(sa, 1)
+        self.pages.addWidget(sp)
 
-        # ---- finder
+        # ---- page 1: finder (the results get all the room under the search box)
+        fp = QWidget()
+        fv = QVBoxLayout(fp)
+        fv.setContentsMargins(0, 0, 0, 0)
+        fv.setSpacing(6)
         fh = QHBoxLayout()
         self.f_q = QLineEdit()
         self.f_q.setPlaceholderText("Find a sound, picture or video in any language: darwaza khatakna, barish...")
@@ -237,13 +267,20 @@ class BrainPanel(QWidget):
         fh.addWidget(self.f_q, 1)
         fh.addWidget(self.f_kind)
         fh.addWidget(fb)
-        v.addLayout(fh)
+        fv.addLayout(fh)
         self.f_list = QListWidget()
         self.f_list.setWordWrap(True)  # long lines ("Nothing found ...") wrap instead of being cut
         self.f_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.f_list.setMaximumHeight(230)
-        self.f_list.hide()
-        v.addWidget(self.f_list)
+        self.f_list.addItem("Type what you need, in any language, and press Find.")
+        fv.addWidget(self.f_list, 1)
+        self.pages.addWidget(fp)
+
+        # ---- page 2: chat (the AI tab puts its chat box, answer area and Send here)
+        cp = QWidget()
+        self.chat_layout = QVBoxLayout(cp)
+        self.chat_layout.setContentsMargins(0, 0, 0, 0)
+        self.chat_layout.setSpacing(6)
+        self.pages.addWidget(cp)
 
         bot = QHBoxLayout()
         self.status = QLabel("")
@@ -255,12 +292,25 @@ class BrainPanel(QWidget):
         bot.addWidget(self.status, 1)
         bot.addWidget(st_btn)
         v.addLayout(bot)
+        self.show_page(0)
 
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(lambda: self.refresh(deep=False))
         self.update_chip()
         self._learned_line()
+
+    def show_page(self, k):
+        """0 = Suggestions, 1 = Find, 2 = Chat."""
+        self.pages.setCurrentIndex(k)
+        for i, b in enumerate(self.seg_btns):
+            b.setChecked(i == k)
+
+    def _seg_counts(self, n_sug=None, n_found=None):
+        if n_sug is not None:
+            self.seg_btns[0].setText("Suggestions (%d)" % n_sug if n_sug else "Suggestions")
+        if n_found is not None:
+            self.seg_btns[1].setText("Find (%d)" % n_found if n_found else "Find")
 
     # ------------------------------------------------------------------ status
     @property
@@ -336,11 +386,12 @@ class BrainPanel(QWidget):
             self.cards.addWidget(none)
         self.cards.addStretch(1)
         self.skip_all_btn.setVisible(len(out) > 1)
+        self._seg_counts(n_sug=len(out[:12]))
         self._learned_line()
 
     def _card_list(self):
         return [self.cards.itemAt(i).widget() for i in range(self.cards.count())
-                if isinstance(self.cards.itemAt(i).widget(), SuggestionCard) and self.cards.itemAt(i).widget().isVisible()]
+                if isinstance(self.cards.itemAt(i).widget(), SuggestionCard) and not self.cards.itemAt(i).widget().isHidden()]
 
     def skip_all(self):
         for c in self._card_list():
@@ -370,6 +421,7 @@ class BrainPanel(QWidget):
             if isinstance(w, SuggestionCard) and w.s.id == s.id:
                 w.hide()
                 w.deleteLater()
+        self._seg_counts(n_sug=len(self._card_list()))
 
     def _skip(self, s):
         decide(s, "skipped", self.settings)
@@ -538,8 +590,8 @@ class BrainPanel(QWidget):
                 keys[k] = ""
         settings = dict(self.settings)
         self.f_list.clear()
-        self.f_list.show()
         self.f_list.addItem("Searching...")
+        self._seg_counts(n_found=0)
 
         def work():
             res, looked, errs = FD.search(q, kind, folders, keys, online=net.can_use_internet(settings))
@@ -549,6 +601,7 @@ class BrainPanel(QWidget):
     def _show_found(self, payload):
         q, kind, res, looked, errs = payload
         self.f_list.clear()
+        self._seg_counts(n_found=len(res))
         if not res:
             self.f_list.addItem("Nothing found (looked in %s). Try other words: %s" % (", ".join(looked),
                                                                                   ", ".join(FD.other_words(q))))

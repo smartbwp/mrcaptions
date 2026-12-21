@@ -132,6 +132,10 @@ def fake(self=None):
 
     def s5():
         shot("3_chat.png", w.ai_panel)
+        w.ai_panel.brain.show_page(1)
+        QApplication.processEvents()
+        shot("3b_find.png", w.ai_panel)
+        w.ai_panel.brain.show_page(0)
         d = UB.BrainSettingsDialog(w, w.ai_panel.brain)
         d.show()
         QTimer.singleShot(400, guarded(lambda: (shot("4_settings.png", d), d.close(), s6())))

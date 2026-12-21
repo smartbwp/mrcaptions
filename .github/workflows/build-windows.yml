@@ -77,7 +77,7 @@ jobs:
         run: |
           $env:PATH = "$PWD\bin;$env:PATH"
           $fail = 0
-          foreach ($t in "disk_full_test", "doc_images_test", "voicefx_test", "preview_perf_test", "update_restart_test", "fish_retry_test", "caption_stretch_test", "brain_core_test", "brain_features_test", "brain_ui_test", "ui_simple_test", "export_enter_broll_test") {
+          foreach ($t in "disk_full_test", "doc_images_test", "voicefx_test", "preview_perf_test", "update_restart_test", "fish_retry_test", "caption_stretch_test", "brain_core_test", "brain_features_test", "brain_ui_test", "ui_simple_test", "export_enter_broll_test", "layout_test") {
             Write-Host "===== $t"
             $p = Start-Process .venv\Scripts\python.exe -ArgumentList "tests\$t.py" -NoNewWindow -PassThru `
                    -RedirectStandardOutput "temp\$t.out" -RedirectStandardError "temp\$t.err"
@@ -139,6 +139,10 @@ jobs:
           if (-not $p.WaitForExit(300000)) { $p.Kill(); Write-Host "TIMEOUT brain_shots" }
           Get-Content "temp\brain_shots.out" | Select-String -Pattern "^FINDER" | ForEach-Object { $_.Line }
           Get-Content "temp\brain_shots.out", "temp\brain_shots.err" | Select-Object -Last 30
+          $p2 = Start-Process .venv\Scripts\python.exe -ArgumentList "tests\layout_test.py", "temp\brain_shots" -NoNewWindow -PassThru `
+                 -RedirectStandardOutput "temp\layout_shots.out" -RedirectStandardError "temp\layout_shots.err"
+          if (-not $p2.WaitForExit(300000)) { $p2.Kill(); Write-Host "TIMEOUT layout pictures" }
+          Get-Content "temp\layout_shots.out" | Select-Object -Last 20
           Get-ChildItem temp\brain_shots -Filter *.png -ErrorAction SilentlyContinue | ForEach-Object {
             $b = [Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName))
             Write-Host "PNGSTART $($_.Name)"

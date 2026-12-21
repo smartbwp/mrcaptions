@@ -727,6 +727,37 @@ def fmt_dur_words(sec):
     return "%d h %d min" % (m // 60, m % 60)
 
 
+# Default editor layout (Saeed's own, Dec 2026): tools 43 %, player 27.5 %, caption panel 29.5 % of the width;
+# top 56 %, timeline 44 % of the height. A user's own dragged layout is remembered and used instead.
+LAYOUT_H = (0.43, 0.275, 0.295)
+LAYOUT_V = (0.56, 0.44)
+
+
+def layout_sizes(total, shares, minimums):
+    """Split `total` px by `shares`, but give each part at least its minimum (taken from the biggest parts)."""
+    sizes = [max(m, int(round(total * f))) for f, m in zip(shares, minimums)]
+    over = sum(sizes) - total
+    while over > 0:
+        i = max(range(len(sizes)), key=lambda k: sizes[k] - minimums[k])
+        room = sizes[i] - minimums[i]
+        if room <= 0:
+            break
+        take = min(room, over)
+        sizes[i] -= take
+        over -= take
+    return sizes
+
+
+class _ResizeWidget(QWidget):
+    """A plain widget that calls on_resize() after it changes size."""
+    on_resize = None
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        if self.on_resize:
+            self.on_resize()
+
+
 class Bridge(QObject):
     progress = Signal(float, str)
     log = Signal(str)
@@ -1081,6 +1112,14 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
         vs.setSizes([520, 320])
         vs.setChildrenCollapsible(False)
         rv.addWidget(vs, 1)
+        self._hs, self._vs = hs, vs
+        self._layout_ready = False
+        self._layout_save_t = QTimer(self)
+        self._layout_save_t.setSingleShot(True)
+        self._layout_save_t.timeout.connect(self._save_layout)
+        hs.splitterMoved.connect(lambda *_a: self._layout_ready and self._layout_save_t.start(800))
+        vs.splitterMoved.connect(lambda *_a: self._layout_ready and self._layout_save_t.start(800))
+        QTimer.singleShot(0, self._init_layout)
         self.status = QLabel("")
         self.status.setObjectName("status")
         credit = QLabel('%s v%s · %s <a href="%s" style="color:#5DC387;text-decoration:none">%s</a> · '
@@ -5161,9 +5200,12 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
         self.time_lbl = QLabel("00:00.00 / 00:00.00")
         self.time_lbl.setObjectName("time")
         self.time_lbl.setStyleSheet(
-            "font-family:'Cascadia Mono','Consolas',monospace;font-size:11px;font-weight:700;"
-            "color:#3EA76A;background:transparent;border:none;padding:0 2px;"
+            "font-family:'Cascadia Mono','Consolas',monospace;font-size:13px;font-weight:700;"
+            "color:#4FC07F;background:transparent;border:none;padding:0 2px;"
         )
+        # room for the longest time ("120:00.00 / 120:00.00"), so the time is never cut short
+        self.time_lbl.setMinimumWidth(self.time_lbl.fontMetrics().horizontalAdvance("000:00.00 / 000:00.00") + 8)
+        self.time_lbl.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Preferred)
         self.pos_slider = QSlider(Qt.Horizontal)
         self.pos_slider.setRange(0, 1000)
         self.pos_slider.setFixedHeight(14)
@@ -5211,8 +5253,18 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
             "QPushButton#playbig:hover{background:#54C081;}"
         )
         v.addLayout(h(self.pos_slider, margins=(10, 2, 10, 0)))
+        # when the player is narrow, the time gets its own line above the buttons (never cut, never squeezed)
+        self._time_row = QWidget()
+        trl = QHBoxLayout(self._time_row)
+        trl.setContentsMargins(10, 2, 10, 0)
+        trl.addStretch(1)
+        trl.addStretch(1)
+        self._time_row.hide()
+        v.addWidget(self._time_row)
         # CapCut-exact single-row transport bar (Timecode | Transport | Loop + Speed + Fullscreen)
-        tbar = QWidget()
+        tbar = _ResizeWidget()
+        tbar.on_resize = self._fit_transport
+        self._tbar = tbar
         tbar.setObjectName("playerTransport")
         tbar.setStyleSheet("QWidget#playerTransport{background:#13161C;border-top:1px solid #1E242E;border-bottom-left-radius:8px;border-bottom-right-radius:8px;}")
         tbl = QHBoxLayout(tbar)
@@ -5238,6 +5290,59 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
         v.addWidget(tbar)
         f.setMinimumWidth(340)
         return f
+
+    def _init_layout(self):
+        """First show: the user's own remembered layout, or the default (scaled to this screen)."""
+        hs, vs = getattr(self, "_hs", None), getattr(self, "_vs", None)
+        if hs is None or hs.width() < 200:
+            QTimer.singleShot(200, self._init_layout)
+            return
+        saved = (self.settings or {}).get("layout_v1") or {}
+        hsh, vsh = saved.get("h"), saved.get("v")
+        ok = (isinstance(hsh, list) and len(hsh) == 3 and isinstance(vsh, list) and len(vsh) == 2
+              and all(isinstance(x, (int, float)) and 0.05 < x < 0.9 for x in hsh + vsh))
+        hs_sh, vs_sh = (hsh, vsh) if ok else (LAYOUT_H, LAYOUT_V)
+        mins = [max(150, hs.widget(i).minimumSizeHint().width(), hs.widget(i).minimumWidth()) for i in range(3)]
+        hs.setSizes(layout_sizes(hs.width(), hs_sh, mins))
+        vmins = [max(160, vs.widget(i).minimumSizeHint().height() if i == 0 else 140) for i in range(2)]
+        vs.setSizes(layout_sizes(vs.height(), vs_sh, vmins))
+        self._layout_ready = True
+        self._fit_transport()
+
+    def _save_layout(self):
+        """Remember the panel sizes the user dragged to, as shares of the window (so another screen size works)."""
+        hs, vs = getattr(self, "_hs", None), getattr(self, "_vs", None)
+        if hs is None or not self._layout_ready:
+            return
+        a, b = hs.sizes(), vs.sizes()
+        if sum(a) <= 0 or sum(b) <= 0:
+            return
+        self.settings["layout_v1"] = {"h": [round(x / float(sum(a)), 4) for x in a],
+                                      "v": [round(x / float(sum(b)), 4) for x in b]}
+        try:
+            save_settings(self.settings)
+        except Exception:
+            pass
+
+    def _fit_transport(self):
+        """Time on the button row when it fits, else on its own line just above (whole and easy to read)."""
+        tbar, lbl = getattr(self, "_tbar", None), getattr(self, "time_lbl", None)
+        if tbar is None or lbl is None:
+            return
+        lay = tbar.layout()
+        others = [lay.itemAt(i).widget() for i in range(lay.count())
+                  if lay.itemAt(i).widget() is not None and lay.itemAt(i).widget() is not lbl]
+        need = (lbl.minimumWidth() + sum(w_.sizeHint().width() for w_ in others)
+                + lay.spacing() * (len(others) + 2) + 20 + 24)
+        on_row = lay.indexOf(lbl) >= 0
+        if tbar.width() < need and on_row:
+            lay.removeWidget(lbl)
+            self._time_row.layout().insertWidget(1, lbl)
+            self._time_row.show()
+        elif tbar.width() >= need + 12 and not on_row:  # a little slack, so it doesn't flip back and forth
+            self._time_row.layout().removeWidget(lbl)
+            lay.insertWidget(0, lbl)
+            self._time_row.hide()
 
     def _sync_view_zoom_combo(self, val):
         cb = getattr(self, "view_zoom_in", None)

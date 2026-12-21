@@ -89,10 +89,16 @@ def fake(self=None):
         ap = w.ai_panel
         check("old AI chat controls are not on the Brain tab",
               not any(x.isVisibleTo(w) for x in (ap.ref_btn, ap.chat_prov, ap.chat_model, ap.retry_btn, ap.meta_lbl,
-                                                 ap.attach_ctx_cb, ap.vision_cb, ap.stop_btn, ap.chat_box)),
+                                                 ap.attach_ctx_cb, ap.vision_cb, ap.stop_btn)),
               [n for n in ("ref_btn", "chat_prov", "chat_model", "retry_btn", "meta_lbl", "attach_ctx_cb", "vision_cb",
-                           "stop_btn", "chat_box") if getattr(ap, n).isVisibleTo(w)])
-        check("chat box and Send are there", ap.inp.isVisibleTo(w) and ap.send_btn.isVisibleTo(w))
+                           "stop_btn") if getattr(ap, n).isVisibleTo(w)])
+        check("Brain opens on Suggestions; Find and Chat are one press away",
+              brain().pages.currentIndex() == 0 and [x.text().split(" (")[0] for x in brain().seg_btns]
+              == ["Suggestions", "Find", "Chat"])
+        brain().show_page(2)
+        check("Chat page: chat box and Send are there", ap.inp.isVisibleTo(w) and ap.send_btn.isVisibleTo(w)
+              and ap.chat_box.isVisibleTo(w))
+        brain().show_page(0)
         import contextlib
         import io
         import urllib.error
@@ -152,7 +158,8 @@ def fake(self=None):
         check("chat ask answered by the brain, no AI call", not w.ai_panel._busy and
               "door knock" in w.ai_panel.convs.active()["messages"][-1]["content"],
               w.ai_panel.convs.active()["messages"][-1])
-        check("the chat shows once there is a message", w.ai_panel.chat_box.isVisibleTo(w))
+        check("after a chat ask the Chat page shows the answer in full", w.ai_panel.chat_box.isVisibleTo(w) and
+              "door knock" in w.ai_panel.chat_box.toPlainText())
         QTimer.singleShot(2500, guarded(s4))
 
     def s4():
