@@ -21,23 +21,31 @@ INTENTS = (
     ("silence", ("khamoshi", "khamosh", "silence", "pause", "خاموشی", "ख़ामोशी", "खामोशी", "umm", "filler")),
     ("hook", ("reel", "short", "shorts", "hook", "tiktok", "ریل")),
     ("roman_urdu", ("roman urdu", "roman", "رومن")),
-    ("retakes", ("retake", "dobara", "repeat", "take")),
+    ("retakes", ("retake", "retakes", "repeated take")),
     ("retention", ("viewer", "viewers", "retention", "boring", "chhod", "chor")),
 )
 _FILLER = r"\b(dhoondo|dhundo|dhoond|find|search|laga|lagao|do|de|dein|karo|kar|please|plz|mujhe|meri|mere|ki|ka|ke|" \
           r"liye|chahiye|for|a|an|the|me|my|ek|koi|wali|wala|video|mein|main|par|pe)\b"
 
 
+def _has(low, w):
+    """Whole word (or phrase) match, also for Urdu / Hindi script."""
+    return re.search(r"(?<![\w])%s(?![\w])" % re.escape(w), low) is not None
+
+
 def intent(text):
     """(intent name or "", the words left to search for)."""
-    low = (text or "").lower()
+    low = (text or "").lower().replace("b-roll", "broll").replace("b roll", "broll")
     for name, words in INTENTS:
-        for w in words:
-            if w in low:
-                rest = low.replace(w, " ")
-                rest = re.sub(_FILLER, " ", rest)
-                rest = re.sub(r"[^\w\s\u0600-\u06ff\u0900-\u097f]", " ", rest)
-                return name, re.sub(r"\s+", " ", rest).strip()
+        if any(_has(low, w.replace("b-roll", "broll").replace("b roll", "broll")) for w in words):
+            rest = low
+            for _n, ws in INTENTS:  # every command word goes, only the subject stays
+                for w in ws:
+                    w = w.replace("b-roll", "broll").replace("b roll", "broll")
+                    rest = re.sub(r"(?<![\w])%s(?![\w])" % re.escape(w), " ", rest)
+            rest = re.sub(_FILLER, " ", rest)
+            rest = re.sub(r"[^\w\s\u0600-\u06ff\u0900-\u097f]", " ", rest)
+            return name, re.sub(r"\s+", " ", rest).strip()
     return "", ""
 
 

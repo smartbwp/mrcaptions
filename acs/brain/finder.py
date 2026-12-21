@@ -52,7 +52,7 @@ for _row in SOUND_WORDS.strip().splitlines():
 
 LICENCE = {
     "mine": "Yours", "builtin": "Free to use", "freesound_cc0": "CC0 free", "pixabay": "Free to use",
-    "pexels": "Free to use", "credit": "Credit needed",
+    "pexels": "Free to use", "credit": "Credit needed", "open": "Check licence",
 }
 
 
@@ -143,6 +143,15 @@ def search(query, kind="sound", folders=(), keys=None, online=False, limit=20):
                     res += [dict(i, licence=LICENCE[src]) for i in items]
                 except Exception as e:
                     errs.append("%s: %s" % (src.capitalize(), str(e)[:80]))
+        if kind == "image" and not any(r["source"] in ("pixabay", "pexels") for r in res):
+            # no stock key: free-licence pictures from Wikimedia Commons / Openverse (credit may be needed)
+            from .. import auto_broll as AB
+            for name, fn in (("Wikimedia", AB._search_wikimedia_commons), ("Openverse", AB._search_openverse_images)):
+                looked.append(name)
+                try:
+                    res += [dict(i, name=i.get("title") or q, licence=LICENCE["open"]) for i in fn(q)[:10]]
+                except Exception as e:
+                    errs.append("%s: %s" % (name, str(e)[:80]))
     return res[:limit * 2], looked, errs
 
 

@@ -1037,6 +1037,11 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
         self.guardian_btn.setStyleSheet("QPushButton{background:#123D27;color:#3EA76A;border:1px solid #2B764A;border-radius:6px;padding:3px 10px;font-size:11px;font-weight:600;}"
                                         "QPushButton:hover{border-color:#3EA76A;background:#164A30;}")
         self.guardian_btn.clicked.connect(self.open_guardian)
+        self.brain_btn = QPushButton("\u25cf Brain")
+        self.brain_btn.setToolTip("AI Brain: online or on this PC. Click to open it.")
+        self.brain_btn.setStyleSheet("QPushButton{background:#151F1C;color:#3EA76A;border:1px solid #2B764A;"
+                                     "border-radius:6px;padding:3px 10px;font-size:11px;font-weight:600;}")
+        self.brain_btn.clicked.connect(lambda: (self._tab("ai"), self.ai_panel._switch_subtab(0)))
         lang_ic = QLabel()
         lang_ic.setPixmap(ui_pixmap("globe", "#25C7E8", 15))
         lang_ic.setFixedSize(16, 16)
@@ -1051,7 +1056,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
         top_lay.addStretch(1)
         top_lay.addWidget(self.title)
         top_lay.addStretch(1)
-        for it_ in (self.update_btn, self.guardian_btn, lang_ic, self.lang_combo, self.saved_lbl, exp):
+        for it_ in (self.update_btn, self.brain_btn, self.guardian_btn, lang_ic, self.lang_combo, self.saved_lbl, exp):
             top_lay.addWidget(it_)
         rv.addWidget(top_bar)
 
@@ -8368,6 +8373,9 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
     def _seq_changed(self, keep_player=False, skip_caps=False, defer_media=False):
         """After any change of the clips: program info, timeline, preview, waveforms, thumbnails."""
         Q.tidy(self.clips, self.aclips, False)  # gaps merged, none at the end (they never move a clip here)
+        bp = self._brain_panel() if hasattr(self, "_brain_panel") else None
+        if bp is not None:
+            bp.clips_changed()  # notices the same edit made clip after clip
         if getattr(self, "ov", None) and self.ov.get("active_doc_tpl"):
             try:
                 from .documentary_templates import sync_documentary_template_duration
@@ -12063,6 +12071,13 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
         if self.undo_stack:
             self.redo_stack.append(self._snap())
             self._unsnap(self.undo_stack.pop())
+            bp = self._brain_panel()
+            if bp is not None:
+                bp.on_undo()  # undoing the brain's change teaches it
+
+    def _brain_panel(self):
+        ap = getattr(self, "ai_panel", None)
+        return getattr(ap, "brain", None) if ap is not None else None
 
     def redo(self):
         if self.redo_stack:
@@ -12096,6 +12111,9 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
         self.select_caption(self.sel, quiet=True)
         self.update_preview()
         self.autosave()
+        bp = self._brain_panel()
+        if bp is not None:
+            bp.schedule()
 
     def select_caption(self, i, quiet=False, from_play=False):
         if not quiet and not from_play:
@@ -12244,7 +12262,11 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
         s, e = self.s_in.value(), self.e_in.value()
         if (abs(s - c["s"]) > 1e-3 or abs(e - c["e"]) > 1e-3) and e > s:
             C.retime(c, s, e)
+        old_txt = C.text_of(c)
         C.set_text(c, self.cap_text.toPlainText().replace("\n", " "))
+        bp = self._brain_panel()
+        if bp is not None:
+            bp.caption_edited(old_txt, C.text_of(c))  # corrected names / spellings are learned
         self.cap_text.clearFocus()
         self.caps_changed()
 
@@ -14935,8 +14957,16 @@ class ExportDialog(QDialog):
             except Exception:
                 pass
             from . import diskspace as DS
-            if exc and isinstance(exc[1], DS.DiskFullError) and self.isVisible():
+            if exc and isinstance(exc[1], DS.DiskFullError) and exc[1].precheck and self.isVisible():
                 self._disk_full_box(exc[1])
+            elif self.isVisible():
+                try:  # the brain says why in plain words, frees its own old temp files, offers to try again
+                    from .ui_brain import export_failed
+                    export_failed(self, m, exc)
+                except Exception:
+                    traceback.print_exc()
+                    if exc and isinstance(exc[1], DS.DiskFullError):
+                        self._disk_full_box(exc[1])
 
     def _disk_full_box(self, err):
         """Not enough space: say which drive and how much. Before the export starts the size is only an

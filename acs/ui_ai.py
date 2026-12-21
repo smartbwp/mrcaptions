@@ -497,7 +497,7 @@ class AIEditorPanel(QWidget):
         bl = QHBoxLayout(bar)
         bl.setContentsMargins(8, 6, 8, 6)
         bl.setSpacing(4)
-        self.chat_tab_btn = QPushButton("💬 Chat")
+        self.chat_tab_btn = QPushButton("🧠 Brain")
         self.chat_tab_btn.setObjectName("aiNeutralBtn")
         self.chat_tab_btn.setCheckable(True)
         self.chat_tab_btn.setChecked(True)
@@ -528,11 +528,15 @@ class AIEditorPanel(QWidget):
         self.stack = QStackedWidget()
         v.addWidget(self.stack, 1)
 
-        # ---- Page 0: Chat & Plan Preview ----
+        # ---- Page 0: AI Brain (suggestions, sound / image finder) + its chat & plan preview ----
         chat_w = QWidget()
         cl = QVBoxLayout(chat_w)
         cl.setContentsMargins(10, 8, 10, 8)
         cl.setSpacing(6)
+        from .ui_brain import BrainPanel, start_shared_update
+        self.brain = BrainPanel(win, chat_w)
+        cl.addWidget(self.brain)
+        start_shared_update(getattr(win, "settings", {}) or {})
 
         # Active Provider & Model Bar + Session controls
         pr_row = QHBoxLayout()
@@ -630,7 +634,7 @@ class AIEditorPanel(QWidget):
 
         # Input box + Send/Stop/Retry
         self.inp = QPlainTextEdit()
-        self.inp.setPlaceholderText("Ask AI to edit (e.g. 'Remove silence, add B-roll, polish captions')...")
+        self.inp.setPlaceholderText("Ask the brain: 'B-roll laga do', 'darwaze ki awaz dhoondo', 'khamoshi kaat do'...")
         self.inp.setMaximumHeight(68)
         act_row = QHBoxLayout()
         act_row.setSpacing(6)
@@ -1762,6 +1766,14 @@ class AIEditorPanel(QWidget):
         txt = self.inp.toPlainText().strip()
         if not txt or self._busy:
             return
+        # simple asks ("B-roll laga do", "darwaze ki awaz dhoondo") are done by the brain on this PC, no AI key needed
+        said = self.brain.chat_ask(txt) if getattr(self, "brain", None) else None
+        if said:
+            self.convs.add_message("user", txt)
+            self.convs.add_message("assistant", said)
+            self._render_conversation()
+            self.inp.clear()
+            return
         self._start_request(txt)
         self.inp.clear()
 
@@ -1813,6 +1825,10 @@ class AIEditorPanel(QWidget):
         ctx = extract_project_context(self.win) if self.attach_ctx_cb.isChecked() else {"project_id": "current_project"}
         if self._ref_dna:
             ctx["reference_video_style"] = dict(self._ref_dna)
+        if self.attach_ctx_cb.isChecked() and getattr(self, "brain", None):
+            note = self.brain.context_note()  # what the brain learned: topic, habits, likes / dislikes
+            if note:
+                ctx["brain_notes"] = note
         br = self._bridge
 
         def confirm_cb(from_cfg, to_cfg, reason):

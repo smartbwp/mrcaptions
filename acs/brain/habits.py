@@ -96,9 +96,10 @@ def suggestions(project, ctx):
     talking = [c["id"] for c, s, e in spans if c["id"] not in done_ids and _talking(c, s, e, project.get("caps"))]
     words = describe(fields)
     return [Suggestion(
-        "habit", "Do the same on the other %d clips?" % len(todo),
+        "habit", ("Do the same on the other %d clips?" % len(todo)) if len(todo) > 1 else
+        "Do the same on the last clip?",
         "You set %s on %d clip%s." % (words, len(done_ids), "" if len(done_ids) == 1 else "s"),
-        action="Apply to all %d" % len(todo),
+        action=("Apply to all %d" % len(todo)) if len(todo) > 1 else "Apply",
         data={"fields": fields, "clip_ids": [c["id"] for c in todo], "talking_ids": talking},
     )]
 
