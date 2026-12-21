@@ -3770,12 +3770,41 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
         self.st_info.setText("✔ Saved Google Custom Search Image API settings.")
         self.status.setText("✔ Google Images API settings saved.")
 
+    def _ab_notice(self, text, kind="info", progress=None, done=False, cancel=True):
+        """Auto B-Roll news the user always sees, whatever tab is open: a card in the corner (with a progress bar
+        while it works) and the status line. done=True ends the card (it closes by itself after a few seconds)."""
+        try:
+            self.status.setText(("Auto B-Roll: " + text)[:160])
+        except Exception:
+            pass
+        t = getattr(self, "_ab_toast", None)
+        try:
+            if t is not None and not done and t.isVisible():
+                t.update_toast(text=text, kind=kind, progress=progress)
+                return
+            if t is not None:
+                t.close_toast()
+        except Exception:
+            pass
+        self._ab_toast = None
+        w = getattr(self, "_auto_broll_worker", None)
+        acts = [("Cancel", lambda *_a: self.run_auto_broll())] if (cancel and not done and w is not None) else []
+        try:
+            t = notify(self, "Auto B-Roll", text, kind, actions=acts, key="auto_broll",
+                       timeout=(8000 if kind != "error" else 0) if done else 0, tray=done)
+            if t is not None and progress is not None and not done:
+                t.update_toast(progress=progress)
+            self._ab_toast = None if done else t
+        except Exception:
+            self._ab_toast = None
+
     def run_auto_broll(self):
         """Reuse existing Caption Generator data (caps or raw_words); run 5-layer B-Roll waterfall in QThread."""
         cur_w = getattr(self, "_auto_broll_worker", None)
         if cur_w is not None and cur_w.isRunning():
             cur_w.cancel()
             self.st_info.setText("⏹ Cancelling Auto B-Roll...")
+            self._ab_notice("Stopping...", "info", progress=2.0)
             return
         if not self.caps and not self.raw_words:
             if not self.media_path:
@@ -3783,6 +3812,8 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
                 return
             self._auto_broll_after_gen = True
             self.st_info.setText("🎙 Generating transcript once for Captions + Auto B-Roll...")
+            self._ab_notice("Making captions first. Auto B-Roll starts by itself when they are ready.", "info",
+                            progress=2.0, cancel=False)
             self.generate()
             return
         from . import auto_broll as AB
@@ -3792,6 +3823,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
             self.ab_prog.set_state(BlueOceanFishProgress.STATE_PROCESSING, progress=0.02,
                                    status="Auto B-Roll", detail="Analyzing captions...")
             self.ab_prog.show()
+        self._ab_last_note = 0.0
         root = self._broll_root()
         orient = self.st_orient.currentData() or ("portrait" if self.canvas()[1] > self.canvas()[0] else "landscape")
         px_key = self._stock_key("pexels")
@@ -3830,12 +3862,19 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
                 self.ab_prog.set_progress(frac, status=f"[{cur}/{tot}]", detail=f"{cur}/{tot} · {short_msg}")
             else:
                 self.st_info.setText(f"[{cur}/{tot}] {msg}")
+            import time as _t
+            now = _t.monotonic()
+            if now - getattr(self, "_ab_last_note", 0.0) > 0.4 or cur >= tot:  # the card follows, a few times a second
+                self._ab_last_note = now
+                self._ab_notice("Working on part %d of %d: %s" % (cur, tot, short_msg or "looking for clips"), "info",
+                                progress=frac)
 
         def _on_ab_err(err):
             if hasattr(self, "ab_prog"):
                 self.ab_prog.set_state(BlueOceanFishProgress.STATE_FAILED, detail=str(err))
                 QTimer.singleShot(1400, lambda: (self.ab_prog.hide(), self.st_info.show()))
             self.st_info.setText("✖ Auto B-Roll error: " + str(err))
+            self._ab_notice("Stopped with an error: %s" % str(err)[:200], "error", done=True)
 
         worker.progress.connect(_on_ab_prog)
         worker.asset_ready.connect(self._apply_auto_item)
@@ -3843,6 +3882,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
         worker.finished_work.connect(self._apply_auto_broll)
         self._auto_broll_worker = worker
         worker.start()
+        self._ab_notice("Started. Reading your captions to find what each part is about...", "info", progress=2.0)
 
     def _insert_auto_placement(self, pl, vt):
         ok, res = self._insert_broll_file(
@@ -3887,7 +3927,13 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
         else:
             self.st_info.show()
         if not isinstance(res, dict) or not res.get("ok"):
-            self.st_info.setText("✖ Auto B-Roll error: " + str((res or {}).get("error", "")))
+            err = str((res or {}).get("error", "") or "")
+            self.st_info.setText("✖ Auto B-Roll error: " + err)
+            if "cancel" in err.lower():
+                self._ab_notice("Stopped. Clips added so far stay on the timeline (Undo removes them).", "info",
+                                done=True)
+            else:
+                self._ab_notice("Could not finish: %s" % (err[:200] or "unknown error"), "error", done=True)
             return
         pls = res.get("placements") or []
         stats = res.get("stats") or {}
@@ -3897,6 +3943,8 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
             if warns:
                 msg += " " + warns
             self.st_info.setText(msg)
+            self._ab_notice("Finished, but no matching clips or pictures were found. Check your internet, or add "
+                            "a Pexels or Pixabay key in Settings.", "warn", done=True)
             return
         prog_keys = getattr(self, "_auto_prog_keys", set())
         vt = getattr(self, "_auto_prog_vt", None) or self._dedicated_broll_vt()
@@ -3936,10 +3984,14 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
                 summary += " ⚠ " + " | ".join(stats["warnings"][:2])
             self.st_info.setText(summary)
             self.status.setText(summary)
+            self._ab_notice("Done: %d clip%s added on track V%d.%s" % (
+                total_placed, "" if total_placed == 1 else "s", vt + 1,
+                " Some parts had nothing that fit." if stats.get("failed_segments") else ""), "ok", done=True)
         else:
             err_msg = errs[0] if errs else "Failed to insert downloaded B-roll onto timeline (no valid video stream)."
             self.st_info.setText("✖ " + err_msg)
             self.status.setText("✖ " + err_msg)
+            self._ab_notice("Could not add the clips: %s" % err_msg[:200], "error", done=True)
 
     def _extend_broll_gap(self, a, gap, vt):
         """Fill `gap` seconds immediately after clip `a` on track `vt` without shifting subsequent clip starts."""
@@ -14762,6 +14814,11 @@ class ExportDialog(QDialog):
         self.go.setObjectName("expGreenBtn")
         self.go.setMinimumWidth(116)
         self.go.clicked.connect(self.start)
+        # Enter starts the export (handled in keyPressEvent); no other button may take Enter as its default
+        for _b in self.findChildren(QPushButton) + [self.go, self.close_btn, self.open_btn, self.save_cfg_btn]:
+            _b.setAutoDefault(False)
+            _b.setDefault(False)
+        self._enter_t = 0.0
         grip = QSizeGrip(self)
         grip.setFixedSize(12, 12)
 
@@ -14924,6 +14981,40 @@ class ExportDialog(QDialog):
         save_settings(w.settings)
         if notify:
             self.msg.setText("✔ Export settings saved!")
+
+    def keyPressEvent(self, e):
+        """Enter / Return starts the export, like pressing Export. It never cancels a running export, never starts
+        a second one from a held or double-pressed key, and leaves Enter alone in a box where it means a new line
+        or picks an item from an open list."""
+        from PySide6.QtWidgets import QTextEdit
+        if e.key() in (Qt.Key_Return, Qt.Key_Enter) and not (e.modifiers() & (Qt.ControlModifier | Qt.AltModifier)):
+            if self.enter_starts_export(e.isAutoRepeat()):
+                e.accept()
+                return
+            fw = QApplication.focusWidget()
+            if isinstance(fw, (QPlainTextEdit, QTextEdit)):
+                return super().keyPressEvent(e)
+            e.accept()  # don't let QDialog press some other button (Close) on Enter
+            return
+        super().keyPressEvent(e)
+
+    def enter_starts_export(self, auto_repeat=False):
+        """What Enter does in this window. Returns True when it started the export."""
+        import time as _t
+        from PySide6.QtWidgets import QTextEdit
+        fw = QApplication.focusWidget()
+        if isinstance(fw, (QPlainTextEdit, QTextEdit)):
+            return False  # Enter is a new line there
+        if isinstance(fw, QComboBox) and fw.view().isVisible():
+            return False  # Enter picks the item in the open list
+        if auto_repeat or self.running or not self.go.isEnabled() or not self.go.isVisible():
+            return False
+        now = _t.monotonic()
+        if now - self._enter_t < 1.5:  # a second Enter right away: one export only
+            return False
+        self._enter_t = now
+        self.go.click()
+        return self.running
 
     def start(self):
         self.win._stop_playback()
