@@ -80,6 +80,8 @@ def make():
 
 make()
 ok = True
+import faulthandler  # noqa: E402
+faulthandler.dump_traceback_later(240, repeat=True)  # a hang shows where it is stuck (stderr)
 
 
 def check(name, cond, info=""):
@@ -274,6 +276,18 @@ def fake(self=None):
         print("ALL OK" if ok else "SOME FAILED", flush=True)
         app.exit(0 if ok else 1)
 
+    def watchdog():
+        """A modal box would stop the test for good: close it and say what it was."""
+        from PySide6.QtWidgets import QMessageBox
+        m = QApplication.activeModalWidget()
+        if m is not None:
+            txt = m.text() if isinstance(m, QMessageBox) else m.windowTitle()
+            print("modal closed by the test: %s %r" % (type(m).__name__, txt[:200]), flush=True)
+            m.reject() if hasattr(m, "reject") else m.close()
+    wd = QTimer(app)
+    wd.timeout.connect(watchdog)
+    wd.start(500)
+    print("window up, media in", S, flush=True)
     QTimer.singleShot(400, s1)
     return orig()
 

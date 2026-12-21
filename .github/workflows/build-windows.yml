@@ -97,9 +97,11 @@ jobs:
           $env:PATH = "$PWD\bin;$env:PATH"
           $p = Start-Process .venv\Scripts\python.exe -ArgumentList "tests\audio_drop_test.py" -NoNewWindow -PassThru `
                  -RedirectStandardOutput "temp\audio_drop_test.out" -RedirectStandardError "temp\audio_drop_test.err"
-          if (-not $p.WaitForExit(900000)) { $p.Kill(); throw "TIMEOUT audio_drop_test" }
-          Get-Content "temp\audio_drop_test.out" | Select-String -Pattern "^(OK|FAIL|SKIP|ALL|SOME)"
-          Get-Content "temp\audio_drop_test.err" | Select-Object -Last 20
+          $done = $p.WaitForExit(900000)
+          if (-not $done) { $p.Kill() }
+          Get-Content "temp\audio_drop_test.out" | Select-String -Pattern "^(OK|FAIL|SKIP|ALL|SOME|window|modal)"
+          Get-Content "temp\audio_drop_test.err" | Select-Object -Last 60
+          if (-not $done) { throw "TIMEOUT audio_drop_test" }
           if ($p.ExitCode) { throw "audio_drop_test failed (exit $($p.ExitCode))" }
 
       - name: Build the app (PyInstaller + FFmpeg)
