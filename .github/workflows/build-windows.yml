@@ -97,6 +97,7 @@ jobs:
           $p = Start-Process .venv\Scripts\python.exe -ArgumentList "tests\brain_shots.py", "temp\brain_shots" -NoNewWindow -PassThru `
                  -RedirectStandardOutput "temp\brain_shots.out" -RedirectStandardError "temp\brain_shots.err"
           if (-not $p.WaitForExit(300000)) { $p.Kill(); Write-Host "TIMEOUT brain_shots" }
+          Get-Content "temp\brain_shots.out" | Select-String -Pattern "^FINDER" | ForEach-Object { $_.Line }
           Get-Content "temp\brain_shots.out", "temp\brain_shots.err" | Select-Object -Last 30
           Get-ChildItem temp\brain_shots -Filter *.png -ErrorAction SilentlyContinue | ForEach-Object {
             $b = [Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName))

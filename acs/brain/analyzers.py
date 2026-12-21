@@ -99,7 +99,7 @@ def retakes(project, ctx):
                            "Each one is said again a few seconds later. Cut the first try of each and keep the "
                            "second?", action="Cut all repeats", skip="Keep all", at=found[0][0],
                            data={"ranges": [(s, e) for s, e, _a in found],
-                                 "items": [{"s": s, "e": e, "label": "%s (said again at %s)" % (_fmt(s), _fmt(a)),
+                                 "items": [{"s": s, "e": e, "label": "%s and %s" % (_fmt(s), _fmt(a)),
                                             "cut": True} for s, e, a in found]})]
     out = []
     for s, e, again in found:

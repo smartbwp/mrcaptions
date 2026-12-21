@@ -168,6 +168,18 @@ def fake(self=None):
 
 # live check of the online finder (the release report says what it found)
 from acs.brain import finder as FD  # noqa: E402
+try:
+    import requests as _rq
+    for url, prm in (("https://api.openverse.org/v1/audio/", {"q": "door knock", "page_size": 5,
+                                                             "license_type": "commercial"}),
+                     ("https://api.openverse.org/v1/audio/", {"q": "door knock", "page_size": 5}),
+                     ("https://commons.wikimedia.org/w/api.php", {"action": "query", "format": "json",
+                      "list": "search", "srnamespace": 6, "srsearch": "door knock filetype:audio", "srlimit": 5})):
+        r = _rq.get(url, params=prm, headers=FD.UA, timeout=15)
+        print("FINDER raw %s %s -> %s %s" % (url.split("/")[2], prm.get("q") or prm.get("srsearch"), r.status_code,
+                                            r.text[:400].replace("\n", " ")), flush=True)
+except Exception as e:
+    print("FINDER raw failed: %r" % e, flush=True)
 for q, kind in (("darwaze pe dastak", "sound"), ("door knock", "sound"), ("barish", "sound")):
     try:
         res, looked, errs = FD.search(q, kind, [], online=True)

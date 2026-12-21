@@ -155,7 +155,7 @@ class SuggestionCard(QFrame):
                 self.list_w.setVisible(vis)
                 tg.setText(("Hide list (%d)" if vis else "Show list (%d)") % len(items))
             tg.clicked.connect(toggle)
-            h.insertWidget(0, tg, 0, Qt.AlignVCenter)
+            outer.insertWidget(1, tg, 0, Qt.AlignLeft)  # own line under the words, so the buttons still fit
 
 
 class BrainPanel(QWidget):
@@ -216,6 +216,7 @@ class BrainPanel(QWidget):
         sa.setWidgetResizable(True)
         sa.setFrameShape(QFrame.NoFrame)
         sa.setWidget(self.cards_w)
+        sa.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)  # cards fit the width; they never scroll sideways
         sa.setMinimumHeight(140)
         sa.setMaximumHeight(230)
         v.addWidget(sa)

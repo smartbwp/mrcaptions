@@ -562,6 +562,8 @@ class AIEditorPanel(QWidget):
         # The Brain tab stays clean: the AI provider for chat questions is picked on the Keys page
         self.chat_ai_row = QWidget()
         self.chat_ai_row.setLayout(pr_row)
+        new_b.hide()  # the Brain tab has its own Clear chat
+        clr_b.hide()
 
         # Chat transcript display
         self.chat_box = QPlainTextEdit()
