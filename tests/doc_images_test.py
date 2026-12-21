@@ -1,4 +1,5 @@
-"""Documentary mode / Auto B-Roll picks pictures that match what each caption says (no network needed).
+"""Auto B-Roll: Image Mode picks pictures that match what each caption says, and with Image Mode off only
+stock videos are placed, never a picture (no network needed).
 Run: python tests/doc_images_test.py   (prints "doc images ok")"""
 import os
 import sys
@@ -146,4 +147,60 @@ out = AB.auto_find_and_fetch(caps, root=tmp, orient="landscape", documentary_mod
 pls = out["placements"]
 assert [fake_files[p["path"]] for p in pls] == ["https://x.example/sea1.jpg"], pls
 assert out["stats"]["failed_segments"] == 2, out["stats"]
+
+# ---- 6. Image Mode off: only stock videos, never a picture, even when a web picture matches the caption
+VIDS = {1: [{"id": "v1", "url": "https://v.example/sea1.mp4", "title": "sea waves"},
+            {"id": "v2", "url": "https://v.example/sea2.mp4", "title": "sea at dusk"}]}
+stock_calls = []
+
+
+def fake_stock_search(src, key, q, page=1, orient=""):
+    stock_calls.append((src, q, page))
+    return ([dict(c) for c in VIDS.get(page, [])] if src == "pexels" and "sea" in q.split() else []), False
+
+
+def fake_stock_dl(cand, field="url", cancel=None):
+    pth = os.path.join(tmp, cand["id"] + ".mp4")
+    open(pth, "wb").write(b"\0" * 4000)
+    return pth
+
+
+AB.stock.search = fake_stock_search
+AB.stock.have = lambda cand: None
+AB.stock.download = fake_stock_dl
+r = AB.resolve_broll_for_scene("sea", cache_dir=tmp, pexels_key="k")
+assert r and r["type"] == "video" and r["url"].endswith("sea1.mp4"), r
+assert AB.resolve_broll_for_scene("sea", cache_dir=tmp) is None, "no stock key and no archive clip -> nothing, no picture"
+assert AB.resolve_broll_for_scene("Pakistan flag history", cache_dir=tmp, pexels_key="k") is None, \
+    "a specific topic must not switch to web pictures with Image Mode off"
+r = AB.resolve_broll_for_scene("sea", cache_dir=tmp, pexels_key="k", soft_avoid={"pexelsv1"})
+assert r["url"].endswith("sea2.mp4"), "a video placed in an earlier run is skipped while a new one exists"
+r = AB.resolve_broll_for_scene("sea", cache_dir=tmp, pexels_key="k", soft_avoid={"pexelsv1", "pexelsv2"})
+assert r["url"].endswith("sea1.mp4"), "earlier video reused when nothing new fits"
+
+# ---- 7. Image Mode on: pictures only, no stock video even when no picture is found
+n_stock = len(stock_calls)
+assert AB.resolve_broll_for_scene("volcano", cache_dir=tmp, pexels_key="k", documentary_mode=True) is None
+assert len(stock_calls) == n_stock, "Image Mode must not search stock videos"
+
+# ---- 8. whole run, Image Mode off: videos placed, library pictures never used, user's own clips first
+local_calls = []
+
+
+def fake_local(kws, orientation="", media_type="video", exclude_paths=None, category="all"):
+    local_calls.append((media_type, category))
+    return None, 0
+
+
+AB.BL.search_local_best = fake_local
+out = AB.auto_find_and_fetch(caps, root=tmp, orient="landscape", pexels_key="k", max_slots=0, fill_gaps=False)
+pls = out["placements"]
+assert pls and all(p["media_type"] == "video" for p in pls), pls
+assert out["stats"]["image_fallbacks"] == 0, out["stats"]
+assert local_calls and all(mt == "video" for mt, _ in local_calls), local_calls
+assert local_calls[0][1] == "user", "the user's own B-roll is checked before new stock videos"
+assert os.path.isfile(os.path.join(AB._cache_folder(tmp), "_video_recent_used.json")), "videos remembered for next run"
+local_calls.clear()
+AB.auto_find_and_fetch(caps, root=tmp, orient="landscape", documentary_mode=True, max_slots=0, fill_gaps=False)
+assert local_calls and all(mt == "image" for mt, _ in local_calls), "Image Mode offline fallback uses pictures only"
 print("doc images ok")

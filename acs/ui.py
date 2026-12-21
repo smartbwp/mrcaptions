@@ -2778,7 +2778,8 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
         self.auto_broll_btn = QPushButton("✦  Auto B-Roll")
         self.auto_broll_btn.setObjectName("brollGreenBtn")
         self.auto_broll_btn.setFixedHeight(32)
-        self.auto_broll_btn.setToolTip("Analyze transcript/captions -> local library first -> Pixabay/Pexels -> Google Images fallback -> place synced on timeline")
+        self.auto_broll_btn.setToolTip("Analyze transcript/captions and place synced B-roll on the timeline: stock videos, "
+                                       "or pictures about each caption when Image Mode is on")
         self.auto_broll_btn.clicked.connect(self.run_auto_broll)
         ab_info_box = QFrame()
         ab_info_box.setObjectName("brollInfoBar")
@@ -2788,10 +2789,17 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
         ab_itxt.setStyleSheet("font-size:11px;color:#D4D4D8;")
         ab_itxt.setWordWrap(True)
         ab_il.addWidget(ab_itxt)
-        self.ab_doc_mode = QCheckBox("🎬 Doc Mode")
-        self.ab_doc_mode.setToolTip("Documentary Mode: real photos that match what each caption says (web images, Wikipedia, Openverse, Wikimedia, NASA, Pexels and Pixabay photos, Internet Archive) with auto Ken Burns zoom")
-        self.ab_doc_mode.setChecked(bool(self.settings.get("auto_broll_doc_mode", False)))
-        self.ab_doc_mode.toggled.connect(lambda on: (self.settings.__setitem__("auto_broll_doc_mode", bool(on)), save_settings(self.settings)))
+        self.ab_doc_mode = QCheckBox("🖼 Image Mode")
+        self.ab_doc_mode.setToolTip("On: pictures that match what each caption says (web images, Wikipedia, Openverse, "
+                                    "Wikimedia, NASA, Pexels and Pixabay photos) with auto Ken Burns zoom.\n"
+                                    "Off: stock videos only (your own B-roll, then new Pexels and Pixabay videos), "
+                                    "no pictures.")
+        # "auto_broll_doc_mode" is the setting's name from before the rename to Image Mode: still read it
+        img_on = self.settings.get("auto_broll_image_mode", self.settings.get("auto_broll_doc_mode", False))
+        self.ab_doc_mode.setChecked(bool(img_on))
+        self.ab_doc_mode.toggled.connect(lambda on: (self.settings.__setitem__("auto_broll_image_mode", bool(on)),
+                                                     self.settings.pop("auto_broll_doc_mode", None),
+                                                     save_settings(self.settings)))
         ab_row.addWidget(self.auto_broll_btn, 0)
         ab_row.addWidget(self.ab_doc_mode, 0)
         ab_row.addWidget(ab_info_box, 1)

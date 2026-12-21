@@ -726,11 +726,13 @@ def resolve_broll_for_scene(keyword: str, orientation: str = "portrait",
                             cancel=None, download: bool = True, on_status=None,
                             documentary_mode: bool = False, images_only: bool = False, soft_avoid=None):
     """Unified multi-layer B-Roll waterfall resolver (stops at first valid, unused, on-topic downloadable asset).
-    Standard mode: Pexels -> Pixabay -> Internet Archive -> Web images -> Wikipedia -> Openverse -> Wikimedia.
-    Documentary mode: Web images -> Wikipedia -> Openverse -> Wikimedia -> NASA -> Pexels / Pixabay photos
-    -> Internet Archive -> Pexels / Pixabay videos.
+    Image mode (`documentary_mode=True`, shown as "Image Mode" in the app) places pictures only:
+    Web images -> Bing -> Wikipedia -> Openverse -> Wikimedia -> NASA -> Pexels / Pixabay photos.
+    Image mode off places videos only, never a picture: Pexels -> Pixabay videos -> Internet Archive videos.
+    `images_only` is kept as another name for Image mode.
     Web / archive results must mention the keyword in their title, tags or page, so nothing off-topic is placed.
-    `soft_avoid` (ids used in earlier runs) is skipped only while another on-topic result exists.
+    `soft_avoid` (ids used in earlier runs) is skipped only while another on-topic result exists, so each run
+    gets new pictures or new stock videos where the sites have them.
     """
     kw = (keyword or "").strip()
     if not kw:
@@ -739,15 +741,53 @@ def resolve_broll_for_scene(keyword: str, orientation: str = "portrait",
     used_p = used_paths if used_paths is not None else set()
     cdir = cache_dir or _cache_folder()
 
+    soft = soft_avoid if soft_avoid is not None else set()
+
+    def _fetch_stock(src, cand):
+        """Download one stock video candidate; None when it is taken already or the download fails."""
+        cid = src + str(cand.get("id", ""))
+        if cid in used:
+            return None
+        url = cand.get("url") or ""
+        if not download:
+            return {"source": src, "type": "video", "url": url, "keyword": kw, "cand": cand}
+        dl_path = stock.have(cand)
+        if dl_path and os.path.abspath(dl_path) in used_p:
+            used.add(cid)
+            return None
+        if not dl_path or not os.path.isfile(dl_path) or os.path.getsize(dl_path) <= 0:
+            try:
+                dl_path = stock.download(cand, "url", cancel=cancel)
+            except Exception:
+                return None
+        if not (dl_path and os.path.isfile(dl_path) and os.path.getsize(dl_path) > 0):
+            return None
+        ap = os.path.abspath(dl_path)
+        used.add(cid)
+        if ap in used_p:
+            return None
+        used_p.add(ap)
+        _LOG.info("[Auto B-Roll] '%s' -> %s (%s)", kw, src, os.path.basename(dl_path))
+        return {
+            "source": src, "type": "video", "url": url, "path": dl_path,
+            "keyword": kw, "id": str(cand.get("id", "")),
+            "title": cand.get("title") or kw, "by": cand.get("by") or "",
+            "page": cand.get("page") or "", "duration": float(cand.get("duration") or 0.0),
+            "w": int(cand.get("w") or 0), "h": int(cand.get("h") or 0),
+        }
+
     def _try_stock():
+        """Pexels then Pixabay videos. Videos placed in earlier runs (`soft_avoid`) are used only when no new
+        video for the keyword is left on the first two result pages."""
         for src, key in (("pexels", pexels_key), ("pixabay", pixabay_key)):
             if not key or (cancel is not None and cancel.is_set()):
                 continue
             if on_status:
                 on_status(f"Searching {src.title()} for '{kw}'...")
+            earlier = []
             for page in (1, 2):
                 if cancel is not None and cancel.is_set():
-                    break
+                    return None
                 try:
                     items, more = stock.search(src, key, kw, page=page, orient=orientation)
                 except Exception:
@@ -755,41 +795,21 @@ def resolve_broll_for_scene(keyword: str, orientation: str = "portrait",
                 for cand in items[:15]:
                     if _is_nsfw_text(cand.get("title"), cand.get("url"), cand.get("tags")):
                         continue
-                    cid = src + str(cand.get("id", ""))
-                    if cid in used:
+                    if src + str(cand.get("id", "")) in soft:
+                        earlier.append(cand)
                         continue
-                    url = cand.get("url") or ""
-                    if not download:
-                        return {"source": src, "type": "video", "url": url, "keyword": kw, "cand": cand}
-                    dl_path = stock.have(cand)
-                    if dl_path and os.path.abspath(dl_path) in used_p:
-                        used.add(cid)
-                        continue
-                    if not dl_path or not os.path.isfile(dl_path) or os.path.getsize(dl_path) <= 0:
-                        try:
-                            dl_path = stock.download(cand, "url", cancel=cancel)
-                        except Exception:
-                            continue
-                    if dl_path and os.path.isfile(dl_path) and os.path.getsize(dl_path) > 0:
-                        ap = os.path.abspath(dl_path)
-                        if ap in used_p:
-                            used.add(cid)
-                            continue
-                        used.add(cid)
-                        used_p.add(ap)
-                        _LOG.info("[Auto B-Roll] '%s' -> %s (%s)", kw, src, os.path.basename(dl_path))
-                        return {
-                            "source": src, "type": "video", "url": url, "path": dl_path,
-                            "keyword": kw, "id": str(cand.get("id", "")),
-                            "title": cand.get("title") or kw, "by": cand.get("by") or "",
-                            "page": cand.get("page") or "", "duration": float(cand.get("duration") or 0.0),
-                            "w": int(cand.get("w") or 0), "h": int(cand.get("h") or 0),
-                        }
+                    res = _fetch_stock(src, cand)
+                    if res is not None:
+                        return res
                 if not more:
                     break
+            for cand in earlier:
+                if cancel is not None and cancel.is_set():
+                    return None
+                res = _fetch_stock(src, cand)
+                if res is not None:
+                    return res
         return None
-
-    soft = soft_avoid if soft_avoid is not None else set()
 
     def _ori_rank(c):
         cw, ch = int(c.get("w") or 0), int(c.get("h") or 0)
@@ -875,53 +895,23 @@ def resolve_broll_for_scene(keyword: str, orientation: str = "portrait",
         ("pixabay_photos", _photos(_search_pixabay_photos, pixabay_key)),
     )
 
-    if images_only:
-        return _try_fallbacks((
-            ("web_images", _search_web_images_ddgs),
-            ("bing_images", _search_bing_images),
-            ("wikipedia", _search_wikipedia_images),
-            ("openverse", _search_openverse_images),
-            ("wikimedia", _search_wikimedia_commons),
-        ) + photo_layers)
-
-    if documentary_mode:
-        res = _try_fallbacks((
-            ("web_images", _search_web_images_ddgs),
-            ("bing_images", _search_bing_images),
-            ("wikipedia", _search_wikipedia_images),
-            ("openverse", _search_openverse_images),
-            ("wikimedia", _search_wikimedia_commons),
-        ) + photo_layers + (
-            ("internet_archive", _search_internet_archive),
-        ))
-        if res is not None:
-            return res
-        return _try_stock()
-
-    # Smart routing: for specific multi-word / proper-noun / real-world topics (that Pexels/Pixabay rarely have),
-    # try Web/Google/Bing Images + Wikipedia first so visuals actually match the exact subject!
-    kw_words = [w for w in re.split(r"\s+", kw) if w]
-    is_specific_topic = len(kw_words) >= 3 or any(w[0].isupper() and i > 0 for i, w in enumerate(kw_words))
-    if is_specific_topic:
-        res = _try_fallbacks((
-            ("web_images", _search_web_images_ddgs),
-            ("bing_images", _search_bing_images),
-            ("wikipedia", _search_wikipedia_images),
-        ))
-        if res is not None:
-            return res
-
-    res = _try_stock()
-    if res is not None:
-        return res
-    return _try_fallbacks((
-        ("internet_archive", _search_internet_archive),
+    image_layers = (
         ("web_images", _search_web_images_ddgs),
         ("bing_images", _search_bing_images),
         ("wikipedia", _search_wikipedia_images),
         ("openverse", _search_openverse_images),
         ("wikimedia", _search_wikimedia_commons),
-    ))
+    ) + photo_layers
+
+    if images_only or documentary_mode:
+        # Image Mode: pictures about the caption's topic only, never a stock video
+        return _try_fallbacks(image_layers)
+
+    # Image Mode off: stock videos only, never a picture (Pexels / Pixabay first, then Internet Archive clips)
+    res = _try_stock()
+    if res is not None:
+        return res
+    return _try_fallbacks((("internet_archive", _search_internet_archive),))
 
 
 def auto_find_and_fetch(caps, raw_words=None, selected_idx=-1, root="", orient="",
@@ -929,14 +919,16 @@ def auto_find_and_fetch(caps, raw_words=None, selected_idx=-1, root="", orient="
                         max_slots=16, timeline_end=0.0, fill_gaps=True, cancel=None,
                         on_progress=None, on_placement=None, documentary_mode=False,
                         images_only=False):
-    """For each visual transcript segment follow strict priority:
-    1) Local B-Roll library videos
-    2) Pexels API (Layer 1)
-    3) Pixabay API (Layer 2)
-    4) Internet Archive API (Layer 3 - zero API key)
-    5) Wikimedia Commons API (Layer 4 - zero API key)
-    6) Web Image Fallback via ddgs (Layer 5 - zero API key)
+    """Find B-roll for each visual transcript segment.
+    Image Mode (`documentary_mode` or `images_only`): pictures about the caption's topic from the web image layers
+    (see resolve_broll_for_scene); offline, matching pictures from the local library.
+    Image Mode off: videos only, never a picture:
+    1) the user's own B-roll videos that match the caption
+    2) new Pexels / Pixabay stock videos (ones placed in earlier runs only when nothing new fits)
+    3) Internet Archive clips
+    4) offline: stock videos downloaded before
     Returns {"ok": True, "placements": [...], "stats": {...}}."""
+    image_mode = bool(documentary_mode or images_only)
     segments = build_visual_segments(
         caps=caps, raw_words=raw_words, selected_idx=selected_idx,
         max_slots=max_slots, timeline_end=timeline_end, fill_gaps=fill_gaps,
@@ -966,11 +958,11 @@ def auto_find_and_fetch(caps, raw_words=None, selected_idx=-1, root="", orient="
     placements = []
     used_paths = set()
     used_remote_ids = set()
-    # In documentary mode, prefer images not used in recent runs (fresh look each time), but never at the cost of
-    # placing an off-topic picture: an earlier pick is still used when it is the only on-topic result.
-    recent_file = os.path.join(fb_cache, "_doc_recent_used.json")
+    # Prefer pictures / stock videos not used in recent runs (fresh look each time), but never at the cost of
+    # placing an off-topic one: an earlier pick is still used when it is the only on-topic result.
+    recent_file = os.path.join(fb_cache, "_doc_recent_used.json" if image_mode else "_video_recent_used.json")
     recent_ids = []
-    if documentary_mode and os.path.isfile(recent_file):
+    if os.path.isfile(recent_file):
         try:
             import json as _rj
             with open(recent_file, encoding="utf-8") as fh:
@@ -1005,9 +997,10 @@ def auto_find_and_fetch(caps, raw_words=None, selected_idx=-1, root="", orient="
         if on_progress:
             on_progress((idx + 0.05) / tot, f"Segment {idx + 1}/{tot}: resolving '{q_primary}'...")
 
-        # 0. Existing local B-Roll library (SKIPPED first in documentary_mode / images_only so we fetch FRESH online data;
-        #    used automatically as offline fallback below if internet is unavailable!)
-        local_vid, sc = (None, 0) if (images_only or documentary_mode) else BL.search_local_best(kws, orientation=orient, media_type="video", exclude_paths=used_paths)
+        # 0. The user's own B-roll videos first (Image Mode off). Downloaded stock in the library is only the offline
+        #    fallback below, so each run fetches new stock videos / new pictures when the internet is there.
+        local_vid, sc = (None, 0) if image_mode else BL.search_local_best(
+            kws, orientation=orient, media_type="video", exclude_paths=used_paths, category="user")
         if local_vid is not None and sc >= 2:
             p = local_vid["path"]
             used_paths.add(os.path.abspath(p))
@@ -1055,13 +1048,14 @@ def auto_find_and_fetch(caps, raw_words=None, selected_idx=-1, root="", orient="
             if resolved is not None:
                 break
 
-        # Offline fallback for documentary_mode: if internet search failed/offline, reuse local library cleanly!
-        if resolved is None and documentary_mode:
-            loc_fb, _sc_fb = BL.search_local_best(kws, orientation=orient, media_type=None, exclude_paths=used_paths)
+        # Offline fallback: if internet search failed, reuse the local library (pictures in Image Mode, else videos)
+        if resolved is None and not (cancel is not None and cancel.is_set()):
+            loc_fb, _sc_fb = BL.search_local_best(kws, orientation=orient, media_type="image" if image_mode else "video",
+                                                  exclude_paths=used_paths)
             if loc_fb is not None and os.path.isfile(loc_fb.get("path") or ""):
                 p_fb = loc_fb["path"]
                 used_paths.add(os.path.abspath(p_fb))
-                mt_fb = loc_fb.get("media_type") or ("image" if p_fb.lower().endswith((".png", ".jpg", ".jpeg", ".webp")) else "video")
+                mt_fb = "image" if image_mode else "video"
                 if mt_fb == "video":
                     stats["video_matches"] += 1
                 else:
@@ -1072,6 +1066,7 @@ def auto_find_and_fetch(caps, raw_words=None, selected_idx=-1, root="", orient="
                     "path": p_fb, "keyword": q_primary, "source": loc_fb.get("source") or "local_offline",
                     "media_type": mt_fb, "w": int(loc_fb.get("width") or 0), "h": int(loc_fb.get("height") or 0),
                     "license_info": loc_fb.get("license_info") or "",
+                    "ken_burns": image_mode,
                 }
                 placements.append(pl_fb)
                 if on_placement:
@@ -1126,7 +1121,7 @@ def auto_find_and_fetch(caps, raw_words=None, selected_idx=-1, root="", orient="
         stats["failed_segments"] += 1
         stats["failed_details"].append(f"{seg_start:.1f}s-{seg_start + seg_dur:.1f}s ({q_primary})")
 
-    if documentary_mode and used_remote_ids:
+    if used_remote_ids:
         try:
             import json as _rj
             os.makedirs(fb_cache, exist_ok=True)
