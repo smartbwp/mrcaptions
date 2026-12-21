@@ -61,14 +61,18 @@ def local_answer(text, project=None):
         q = rest or (T.core_topic(caps)["words"][:1] or [""])[0]
         en = FD.english_query(q, kind) if q else ""
         return {"intent": name, "query": q, "english": en,
-                "say": "Looking for %s: %s" % ("sounds" if kind == "sound" else "pictures", en or q or "...")}
+                "say": "Searching for %s: %s. The results are above the chat." % (
+                    "a sound" if kind == "sound" else "a picture", en or q or "...")}
     if name == "broll":
         top = T.core_topic(caps)
         return {"intent": "broll", "query": rest, "topic": top,
-                "say": "Finding B-roll for this video's topic: %s" % (", ".join(top["words"][:3]) or "from each line")}
-    says = {"silence": "Looking for silences to cut", "hook": "Finding the best 30-60 s part for a Reel",
-            "roman_urdu": "Getting the captions ready in Roman Urdu", "retakes": "Looking for repeated takes",
-            "retention": "Checking where viewers may leave"}
+                "say": "Adding pictures and clips that fit the video (%s)." % (
+                    ", ".join(top["words"][:3]) or "one for each line")}
+    says = {"silence": "Looking for quiet parts where nobody talks. What I find shows above the chat.",
+            "hook": "Looking for the best 30-60 s part for a Short or Reel. It shows above the chat.",
+            "roman_urdu": "Getting the captions ready in Roman Urdu. Press the button above to use them.",
+            "retakes": "Looking for lines that are said twice. What I find shows above the chat.",
+            "retention": "Looking for places where viewers may stop watching. It shows above the chat."}
     return {"intent": name, "query": rest, "say": says[name]}
 
 

@@ -5,6 +5,7 @@ Everything the brain suggests is applied only when the user presses the card's b
 undo. Pressing Skip, or undoing right after, teaches the brain; so do repeated clip edits and caption corrections.
 """
 import copy
+import dataclasses
 import os
 import threading
 
@@ -75,12 +76,19 @@ def decide(s, outcome, settings):
 
 
 class SuggestionCard(QFrame):
-    def __init__(self, s, on_go, on_skip, on_alt=None, parent=None):
+    """One suggestion. A card for many of the same kind (lines said twice, long shots) has a "Show list" button
+    that opens each one: its time jumps the playhead there, and each can be cut or kept on its own."""
+
+    def __init__(self, s, on_go, on_skip, on_alt=None, parent=None, on_item=None):
         super().__init__(parent)
         self.s = s
         self.setObjectName("brainCard")
         self.setProperty("warn", "true" if s.level == "warn" else "false")
-        h = QHBoxLayout(self)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        h = QHBoxLayout()
+        outer.addLayout(h)
         h.setContentsMargins(10, 8, 8, 8)
         h.setSpacing(8)
         txt = QVBoxLayout()
@@ -100,14 +108,52 @@ class SuggestionCard(QFrame):
         go.clicked.connect(lambda: on_go(s))
         h.addWidget(go, 0, Qt.AlignVCenter)
         if on_alt is not None:
-            alt = QPushButton("Only talking clips")
+            alt = QPushButton("Only clips with talking")
             alt.setObjectName("brainFlat")
             alt.clicked.connect(lambda: on_alt(s))
             h.addWidget(alt, 0, Qt.AlignVCenter)
-        sk = QPushButton("Skip")
+        sk = QPushButton(getattr(s, "skip", "") or "Skip")
         sk.setObjectName("brainFlat")
         sk.clicked.connect(lambda: on_skip(s))
         h.addWidget(sk, 0, Qt.AlignVCenter)
+        items = s.data.get("items") or []
+        if items and on_item is not None:
+            self.list_w = QWidget()
+            lv = QVBoxLayout(self.list_w)
+            lv.setContentsMargins(18, 0, 8, 8)
+            lv.setSpacing(2)
+            for it in items:
+                row = QWidget()
+                rh = QHBoxLayout(row)
+                rh.setContentsMargins(0, 0, 0, 0)
+                rh.setSpacing(6)
+                at = QPushButton(it.get("label") or AN._fmt(it["s"]))
+                at.setObjectName("brainLink")
+                at.setToolTip("Go to this place in the video")
+                at.clicked.connect(lambda _c=False, i=it: on_item(s, i, "seek", None))
+                rh.addWidget(at)
+                rh.addStretch(1)
+                if it.get("cut"):
+                    cut = QPushButton("Cut")
+                    cut.setObjectName("brainGo")
+                    cut.clicked.connect(lambda _c=False, i=it, r=row: on_item(s, i, "cut", r))
+                    rh.addWidget(cut)
+                    keep = QPushButton("Keep")
+                    keep.setObjectName("brainFlat")
+                    keep.clicked.connect(lambda _c=False, i=it, r=row: on_item(s, i, "keep", r))
+                    rh.addWidget(keep)
+                lv.addWidget(row)
+            self.list_w.hide()
+            outer.addWidget(self.list_w)
+            tg = QPushButton("Show list (%d)" % len(items))
+            tg.setObjectName("brainLink")
+
+            def toggle():
+                vis = not self.list_w.isVisible()
+                self.list_w.setVisible(vis)
+                tg.setText(("Hide list (%d)" if vis else "Show list (%d)") % len(items))
+            tg.clicked.connect(toggle)
+            h.insertWidget(1, tg, 0, Qt.AlignVCenter)
 
 
 class BrainPanel(QWidget):
@@ -136,16 +182,23 @@ class BrainPanel(QWidget):
         title = QLabel("AI Brain")
         title.setStyleSheet("color:%s;font-size:15px;font-weight:700;" % TEXT)
         self.chip = QLabel("")
-        self.scan_btn = QPushButton("Scan video")
+        self.scan_btn = QPushButton("Check my video")
         self.scan_btn.setObjectName("brainGo")
-        self.scan_btn.setToolTip("Also listen for silences and check music for copyright (takes a few seconds)")
+        self.scan_btn.setToolTip("Look for quiet parts, lines said twice and music that YouTube may block. "
+                                 "Takes a few seconds.")
         self.scan_btn.clicked.connect(lambda: self.refresh(deep=True))
         top.addWidget(title)
         top.addStretch(1)
+        self.skip_all_btn = QPushButton("Skip all")
+        self.skip_all_btn.setObjectName("brainFlat")
+        self.skip_all_btn.setToolTip("Hide all these suggestions. The Brain learns that you didn't want them.")
+        self.skip_all_btn.clicked.connect(self.skip_all)
+        self.skip_all_btn.hide()
         top.addWidget(self.chip)
+        top.addWidget(self.skip_all_btn)
         top.addWidget(self.scan_btn)
         v.addLayout(top)
-        hint = QLabel("Learns how you edit. It suggests; it never changes your video on its own.")
+        hint = QLabel("The Brain looks at your video and suggests fixes. Nothing changes until you press a button.")
         hint.setObjectName("brainSub")
         hint.setWordWrap(True)
         v.addWidget(hint)
@@ -165,12 +218,12 @@ class BrainPanel(QWidget):
         # ---- finder
         fh = QHBoxLayout()
         self.f_q = QLineEdit()
-        self.f_q.setPlaceholderText("Find a sound or image: darwaza khatakna, barish, lahore...")
+        self.f_q.setPlaceholderText("Find a sound, picture or video in any language: darwaza khatakna, barish...")
         self.f_q.returnPressed.connect(self.find)
         self.f_kind = QComboBox()
-        for lbl, k in (("Sound", "sound"), ("Image", "image"), ("Video", "video")):
+        for lbl, k in (("Sound", "sound"), ("Picture", "image"), ("Video", "video")):
             self.f_kind.addItem(lbl, k)
-        fb = QPushButton("Search")
+        fb = QPushButton("Find")
         fb.setObjectName("brainGo")
         fb.clicked.connect(self.find)
         fh.addWidget(self.f_q, 1)
@@ -186,7 +239,7 @@ class BrainPanel(QWidget):
         self.status = QLabel("")
         self.status.setObjectName("brainSub")
         self.status.setWordWrap(True)
-        st_btn = QPushButton("Settings")
+        st_btn = QPushButton("Brain settings")
         st_btn.setObjectName("brainLink")
         st_btn.clicked.connect(self.open_settings)
         bot.addWidget(self.status, 1)
@@ -213,7 +266,10 @@ class BrainPanel(QWidget):
 
     def _set_chip(self, state, text):
         col = {"online": GREEN, "offline": AMBER, "pc_only": SUB}[state]
-        self.chip.setText("\u25cf " + text.replace("Brain ", ""))
+        self.chip.setText("\u25cf " + text.replace("Brain: ", "").capitalize())
+        self.chip.setToolTip({"online": "The Brain can search the internet for pictures, clips and sounds.",
+                              "offline": "No internet right now. The Brain still works on this PC.",
+                              "pc_only": "You set the Brain to never use the internet (Brain settings)."}[state])
         self.chip.setStyleSheet("color:%s;font-size:11px;font-weight:600;padding:2px 8px;border:1px solid %s;"
                                 "border-radius:6px;" % (col, col))
         btn = getattr(self.win, "brain_btn", None)
@@ -224,8 +280,11 @@ class BrainPanel(QWidget):
 
     def _learned_line(self):
         s = store().summary()
-        self.status.setText("Learned from %d of your choices \u00b7 %d names in your caption dictionary"
-                            % (s["choices"], s["words"]))
+        line = ("The Brain has learned from %d of your choices" % s["choices"]) if s["choices"] else \
+            "The Brain learns from what you keep and skip"
+        if s["words"]:
+            line += " and %d word%s you fixed in captions" % (s["words"], "" if s["words"] == 1 else "s")
+        self.status.setText(line + ".")
 
     # ------------------------------------------------------------------ suggestions
     def schedule(self, ms=1500):
@@ -238,7 +297,7 @@ class BrainPanel(QWidget):
         self._busy = True
         self.scan_btn.setEnabled(False)
         if deep:
-            self.status.setText("Scanning the video...")
+            self.status.setText("Checking your video...")
         proj = project_of(self.win)
         settings = dict(self.settings)
 
@@ -259,14 +318,41 @@ class BrainPanel(QWidget):
                 it.widget().deleteLater()
         for s in out[:12]:
             alt = self._go_talking if (s.kind == "habit" and s.data.get("talking_ids")) else None
-            self.cards.addWidget(SuggestionCard(s, self._go, self._skip, alt))
+            self.cards.addWidget(SuggestionCard(s, self._go, self._skip, alt, on_item=self._item))
         if not out:
-            none = QLabel("Nothing to fix right now. Press Scan video for a deeper look.")
+            none = QLabel("Nothing to fix right now. Press Check my video for a full check.")
             none.setObjectName("brainSub")
             none.setWordWrap(True)
             self.cards.addWidget(none)
         self.cards.addStretch(1)
+        self.skip_all_btn.setVisible(len(out) > 1)
         self._learned_line()
+
+    def _card_list(self):
+        return [self.cards.itemAt(i).widget() for i in range(self.cards.count())
+                if isinstance(self.cards.itemAt(i).widget(), SuggestionCard) and self.cards.itemAt(i).widget().isVisible()]
+
+    def skip_all(self):
+        for c in self._card_list():
+            self._skip(c.s)
+        self.skip_all_btn.hide()
+
+    def _item(self, s, it, what, row):
+        """One entry of a grouped card: jump there, cut just that one, or keep it."""
+        w = self.win
+        if what == "seek":
+            if hasattr(w, "seek"):
+                w.seek(float(it["s"]))
+            return
+        if row is not None:
+            row.hide()
+        if what == "keep":
+            decide(s, "skipped", self.settings)
+            self._learned_line()
+            return
+        one = dataclasses.replace(s, id="", data={"ranges": [(it["s"], it["e"])]})
+        self._go(one)
+        self.schedule(400)  # the other times moved after the cut: look again
 
     def _remove_card(self, s):
         for i in range(self.cards.count()):
@@ -294,7 +380,7 @@ class BrainPanel(QWidget):
             done = self._apply(s)
         except Exception as e:
             done = False
-            QMessageBox.warning(self, "AI Brain", "Could not do that: %s" % str(e)[:200])
+            QMessageBox.warning(self, "AI Brain", "That did not work: %s" % str(e)[:200])
         finally:
             self._applying = False
         if done:
@@ -340,7 +426,8 @@ class BrainPanel(QWidget):
             w.seek(float(s.at))
             if s.kind == "hook" and hasattr(w, "status"):
                 a, b = d.get("range", (s.at, s.at))
-                w.status.setText("Best Reel part: %s to %s. Trim to it, then export as 9:16." % (
+                w.status.setText("Best part for a Short: %s to %s. Cut the video to this part, then export it in "
+                                 "9:16 (phone size)." % (
                     AN._fmt(a), AN._fmt(b)))
             return True
         return False
@@ -406,7 +493,8 @@ class BrainPanel(QWidget):
             if only == ["captions"] and not any(s.kind == "roman_urdu" for s in out):
                 from . import captools as CT
                 from .brain.suggest import Suggestion
-                out.insert(0, Suggestion("roman_urdu", "Show captions in Roman Urdu", "", action="Switch",
+                out.insert(0, Suggestion("roman_urdu", "Show captions in Roman Urdu?", "", action="Use Roman Urdu",
+                                         skip="Keep as is",
                                          data={"caps": CT.romanize_caps(proj["caps"])}))
             self.sig.found.emit(out)
         self._busy = True
@@ -452,7 +540,8 @@ class BrainPanel(QWidget):
         q, kind, res, looked, errs = payload
         self.f_list.clear()
         if not res:
-            self.f_list.addItem("Nothing found in %s. Try: %s" % (", ".join(looked), ", ".join(FD.other_words(q))))
+            self.f_list.addItem("Nothing found (looked in %s). Try other words: %s" % (", ".join(looked),
+                                                                                  ", ".join(FD.other_words(q))))
             return
         for r in res[:30]:
             row = QWidget()
@@ -463,7 +552,7 @@ class BrainPanel(QWidget):
             name.setStyleSheet("color:%s;font-size:11.5px;" % TEXT)
             lic = QLabel(r.get("licence", ""))
             lic.setStyleSheet("color:%s;font-size:10.5px;" % (AMBER if "Credit" in r.get("licence", "") else GREEN))
-            add = QPushButton("Add")
+            add = QPushButton("Add to video")
             add.setObjectName("brainGo")
             add.clicked.connect(lambda _c=False, it=r, k=kind: self._add_found(it, k))
             h.addWidget(name, 1)
@@ -475,7 +564,7 @@ class BrainPanel(QWidget):
             self.f_list.addItem(item)
             self.f_list.setItemWidget(item, row)
         if errs:
-            self.f_list.addItem("Some sites did not answer: " + "; ".join(errs))
+            self.f_list.addItem("Some websites did not answer: " + "; ".join(errs))
         ideas = FD.ideas(getattr(self.win, "caps", []) or [])
         if kind == "sound" and ideas:
             t, en, line = ideas[0]
@@ -507,11 +596,11 @@ class BrainPanel(QWidget):
             try:
                 p = work()
             except Exception as e:
-                self.sig.msg.emit("Download failed: %s" % str(e)[:120])
+                self.sig.msg.emit("Could not download it: %s" % str(e)[:120])
                 return
             if p:
                 sig.msg.emit(p)
-        self.status.setText("Getting %s..." % (item.get("name") or "file"))
+        self.status.setText("Downloading %s..." % (item.get("name") or "the file"))
         threading.Thread(target=run, daemon=True).start()
 
     def _place(self, path, kind, t):
@@ -520,7 +609,7 @@ class BrainPanel(QWidget):
             w.add_sfx(path, t)
         else:
             w._insert_broll_file(path, start=t)
-        self.status.setText("Added at %s" % AN._fmt(t))
+        self.status.setText("Added to your video at %s" % AN._fmt(t))
 
     # ------------------------------------------------------------------ settings
     def open_settings(self):
@@ -552,8 +641,8 @@ class BrainSettingsDialog(QDialog):
             return lb
 
         head("INTERNET")
-        self.r_auto = QRadioButton("Online when the internet works, this PC when not (recommended)")
-        self.r_pc = QRadioButton("PC only, never use the internet")
+        self.r_auto = QRadioButton("Use the internet when it works, and this PC when it doesn't (best)")
+        self.r_pc = QRadioButton("Never use the internet, only this PC")
         grp = QButtonGroup(self)
         grp.addButton(self.r_auto)
         grp.addButton(self.r_pc)
@@ -562,42 +651,46 @@ class BrainSettingsDialog(QDialog):
         v.addWidget(self.r_pc)
         n_wait = len(net.WaitQueue().pending())
         if n_wait:
-            sub("%d job(s) are waiting for the internet and will run by themselves." % n_wait)
+            sub("%d task(s) are waiting for the internet and will run by themselves when it comes back." % n_wait)
 
-        head("OFFLINE")
+        head("WITHOUT INTERNET")
         try:
             from .paths import MODELS
             size = sum(os.path.getsize(os.path.join(r, f)) for r, _d, fs in os.walk(MODELS) for f in fs)
         except Exception:
             size = 0
-        sub("Captions, silence cutting, captions fixes and the brain's own checks run on this PC. "
-            "Speech models installed: %d MB." % (size // (1024 * 1024)))
+        sub("Captions, cutting quiet parts, caption fixes and the Brain's checks all work on this PC without "
+            "internet. Speech files on this PC: %d MB." % (size // (1024 * 1024)))
+
+        head("CHAT")
+        sub("Simple asks like 'khamoshi kaat do' are done on this PC. Other questions go to the AI you pick on "
+            "the Keys tab.")
 
         head("LEARNING")
-        self.c_learn = QCheckBox("Learn from my edits (keep, skip, undo and change choices)")
+        self.c_learn = QCheckBox("Learn from what I keep, skip and undo")
         self.c_learn.setChecked(store().learning)
         v.addWidget(self.c_learn)
         sm = store().summary()
-        self.learned = sub("What the brain has learned: %d choices, %d edit habits, %d names in caption dictionary, "
+        self.learned = sub("The Brain has learned: %d choices, %d editing habits, %d word fixes, "
                            "%d lessons from your videos." % (sm["choices"], sm["habits"], sm["words"], sm["lessons"]))
-        self.c_yt = QCheckBox("Learn from my YouTube channel (where viewers leave)")
+        self.c_yt = QCheckBox("Learn from my YouTube channel (where viewers stop watching)")
         self.c_yt.setChecked(bool(s.get("brain_youtube")))
         from .brain import youtube as YT
         if not s.get("brain_youtube_client_id"):
             self.c_yt.setEnabled(False)
-            self.c_yt.setToolTip("Needs MrCaptions' Google sign-in, which is not set up yet")
+            self.c_yt.setToolTip("Coming later: this needs a YouTube sign-in that MrCaptions doesn't have yet")
         v.addWidget(self.c_yt)
         _ = YT
 
         head("SHARING AND FIXES")
-        self.c_share = QCheckBox("Share anonymous counts to help every user's brain")
+        self.c_share = QCheckBox("Help other users: share which suggestions people keep (no names)")
         self.c_share.setChecked(bool(s.get("brain_share_counts", False)))
         v.addWidget(self.c_share)
-        sub("Only how often each kind of suggestion is kept or skipped. No video, names or captions.")
-        self.c_fix = QCheckBox("Fix failed exports by itself")
+        sub("Only counts of kept and skipped suggestions are shared. Never your video, names or captions.")
+        self.c_fix = QCheckBox("Try to fix a failed export by itself")
         self.c_fix.setChecked(bool(s.get("brain_selffix", True)))
         v.addWidget(self.c_fix)
-        sub("Frees MrCaptions' own old temp files when the drive is full, then tries the export again once.")
+        sub("If the drive is full, the Brain deletes MrCaptions' own old temporary files and tries once more.")
         rh = QHBoxLayout()
         rh.addWidget(QLabel("Send bug reports to MrCaptions:"))
         self.rep = QComboBox()
@@ -627,7 +720,7 @@ class BrainSettingsDialog(QDialog):
                                 "Delete everything the brain learned on this PC? This can't be undone.") \
                 == QMessageBox.Yes:
             store().forget_all()
-            self.learned.setText("What the brain has learned: nothing yet.")
+            self.learned.setText("The Brain has learned: nothing yet.")
 
     def _save(self):
         s = self.win.settings

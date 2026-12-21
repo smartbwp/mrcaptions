@@ -59,9 +59,10 @@ def silences(project, ctx):
         return []
     tot = sum(b - a for a, b in ranges)
     where = ", ".join(_fmt(a) for a, _b in ranges[:3]) + (" ..." if len(ranges) > 3 else "")
-    return [Suggestion("silence", "%d silence%s found (%.1f s in total)" % (len(ranges), "" if len(ranges) == 1 else "s",
-                                                                       tot),
-                       "At " + where, action="Cut all", at=ranges[0][0], span=ranges[0],
+    n = len(ranges)
+    return [Suggestion("silence", "%d quiet part%s where nobody talks (%.1f s in total)" % (n, "" if n == 1 else "s", tot),
+                       "At %s. Cut %s out to make the video faster?" % (where, "it" if n == 1 else "them"),
+                       action="Cut quiet parts", skip="Keep them", at=ranges[0][0], span=ranges[0],
                        data={"ranges": ranges})]
 
 
@@ -92,11 +93,20 @@ def find_retakes(caps, window=25.0, min_sim=0.7):
 
 
 def retakes(project, ctx):
+    found = find_retakes(project.get("caps"))
+    if len(found) > 1:  # one card for all of them; the card's list shows each one
+        return [Suggestion("retake", "%d lines are said twice in the video" % len(found),
+                           "Each one is said again a few seconds later. Cut the first try of each and keep the "
+                           "second?", action="Cut all repeats", skip="Keep all", at=found[0][0],
+                           data={"ranges": [(s, e) for s, e, _a in found],
+                                 "items": [{"s": s, "e": e, "label": "%s (said again at %s)" % (_fmt(s), _fmt(a)),
+                                            "cut": True} for s, e, a in found]})]
     out = []
-    for s, e, again in find_retakes(project.get("caps")):
-        out.append(Suggestion("retake", "Repeated take at %s" % _fmt(s),
-                              "You said the same line again at %s. Keeping the later one." % _fmt(again),
-                              action="Remove", at=s, span=(s, e), data={"ranges": [(s, e)]}))
+    for s, e, again in found:
+        out.append(Suggestion("retake", "The same line is said twice in the video (%s and %s)" % (_fmt(s), _fmt(again)),
+                              "Cut the first one and keep the second?",
+                              action="Cut first one", skip="Keep both", at=s, span=(s, e),
+                              data={"ranges": [(s, e)]}))
     return out
 
 
@@ -175,19 +185,22 @@ def captions(project, ctx):
     out = []
     fixed, n = fix_with_dictionary(caps, store)
     if n:
-        out.append(Suggestion("caption_fix", "Fix %d word%s you corrected before" % (n, "" if n == 1 else "s"),
-                              "Names and spellings the brain learned from your edits", action="Fix",
+        out.append(Suggestion("caption_fix", "%d word%s in your captions can be fixed" % (n, "" if n == 1 else "s"),
+                              "You corrected these names or spellings before. Fix them here too?",
+                              action="Fix words", skip="Leave them",
                               data={"caps": fixed}))
     split = breathing_split(caps)
     if split and _split_differs(caps, split):
-        out.append(Suggestion("caption_split", "Split captions where you pause",
-                              "Lines change with your breath, not after a fixed number of words",
-                              action="Re-split", data={"caps": emphasis(split)}))
+        out.append(Suggestion("caption_split", "Change captions when you pause?",
+                              "Now each caption ends after a set number of words. This ends it where the speaker "
+                              "stops to breathe, and highlights one word.",
+                              action="Change captions", skip="Keep as is", data={"caps": emphasis(split)}))
     # Roman Urdu: offered when captions are in Urdu script and the user kept Roman Urdu before
     urdu = sum(1 for c in caps if C.script_of(C.text_of(c)) == "ar")
     if urdu >= max(1, len(caps) // 2) and store.confidence("roman_urdu") > 0.5:
-        out.append(Suggestion("roman_urdu", "Show captions in Roman Urdu",
-                              "You picked Roman Urdu on earlier videos", action="Switch",
+        out.append(Suggestion("roman_urdu", "Show captions in Roman Urdu?",
+                              "You chose Roman Urdu on your earlier videos.", action="Use Roman Urdu",
+                              skip="Keep as is",
                               data={"caps": CT.romanize_caps(caps)}))
     return out
 
@@ -238,22 +251,33 @@ def retention(project, ctx):
     learned = bool(store.lessons("intro_max"))
     if fc is None or fc > lim + 1.0:
         at = lim
-        why = ("In your last videos many viewers left after %d s" % lim) if learned else \
-            "Most viewers decide in the first seconds; nothing changes on screen until %s" % _fmt(fc or dur)
-        out.append(Suggestion("retention", "Viewers may leave at %s" % _fmt(at), why, action="Show", at=at,
+        why = ("In your last videos many viewers left after %d s. Show a picture or a cut before that." % lim) \
+            if learned else ("The screen shows the same thing until %s. Show a picture or a cut earlier so "
+                             "people keep watching." % _fmt(fc or dur))
+        out.append(Suggestion("retention", "People may stop watching at %s" % _fmt(at), why, action="Go there",
+                              skip="Ignore", at=at,
                               span=(at, fc or dur), level="warn", data={"rule": "intro_max"}))
-    for s, e in long_still(project)[:3]:
-        s = max(s, lim)  # the start is already covered by the intro warning
-        if e - s <= 12.0:
-            continue
-        out.append(Suggestion("retention", "Same shot for %d s at %s" % (e - s, _fmt(s)),
-                              "Add B-roll or a zoom to keep people watching", action="Show", at=s, span=(s, e),
+    stills = [(max(s, lim), e) for s, e in long_still(project)]  # the start is covered by the intro warning
+    stills = [(s, e) for s, e in stills if e - s > 12.0]
+    if len(stills) > 1:
+        out.append(Suggestion("retention", "%d places where the same picture stays too long" % len(stills),
+                              "Add a picture, a clip or a zoom in these places so people keep watching.",
+                              action="Go to the first", skip="Ignore all", at=stills[0][0], span=stills[0],
+                              data={"rule": "long_still",
+                                    "items": [{"s": s, "e": e, "label": "%s to %s (%d s)" % (_fmt(s), _fmt(e), e - s)}
+                                              for s, e in stills]}))
+        stills = []
+    for s, e in stills[:3]:
+        out.append(Suggestion("retention", "The same picture stays for %d s (from %s)" % (e - s, _fmt(s)),
+                              "Add a picture, a clip or a zoom here so people keep watching.", action="Go there",
+                              skip="Ignore", at=s, span=(s, e),
                               data={"rule": "long_still"}))
     for ls in store.lessons("drop_at")[-3:]:
         t = float(ls.get("t", 0))
         if 0 < t < dur:
-            out.append(Suggestion("retention", "Check %s" % _fmt(t), ls.get("why", "Viewers left here last time"),
-                                  action="Show", at=t, level="warn", data={"rule": "drop_at"}))
+            out.append(Suggestion("retention", "Viewers left at %s last time" % _fmt(t),
+                                  ls.get("why", "Check this part and make it shorter or more interesting."),
+                                  action="Go there", skip="Ignore", at=t, level="warn", data={"rule": "drop_at"}))
     return out
 
 
@@ -294,8 +318,9 @@ def hook(project, ctx):
     if not h:
         return []
     s, e, _sc = h
-    return [Suggestion("hook", "Best part for a Reel: %s to %s" % (_fmt(s), _fmt(e)),
-                       "%d s with the most key moments" % (e - s), action="Make Reel", at=s, span=(s, e),
+    return [Suggestion("hook", "Best part for a Short or Reel: %s to %s" % (_fmt(s), _fmt(e)),
+                       "These %d s are the most interesting part of your video." % (e - s), action="Show me",
+                       skip="Not now", at=s, span=(s, e),
                        data={"range": (s, e)})]
 
 
@@ -316,8 +341,9 @@ def audio(project, ctx):
         if a.get("vt") or a.get("music") or a.get("off") or a.get("tts") or a.get("rec"):
             continue
         if looks_like_music(a):
-            out.append(Suggestion("audio_mix", "Make %s background music?" % os.path.basename(a.get("src", "")),
-                                  "It will go quieter by itself whenever someone speaks", action="Duck it",
+            out.append(Suggestion("audio_mix", "Is %s background music?" % os.path.basename(a.get("src", "")),
+                                  "Make it go quiet by itself whenever someone talks?", action="Lower it during talking",
+                                  skip="Leave it",
                                   at=float(a.get("start", 0)), data={"aclip_id": a.get("id")}))
     return out
 
@@ -349,9 +375,9 @@ def copyright_risk(path, tags=None):
     blob = " ".join(tags.get(k, "") for k in ("publisher", "copyright", "label", "album_artist", "artist",
                                               "album", "comment", "encoded_by"))
     if any(lb in blob for lb in LABELS):
-        return "high", "The file's tags name a record label"
+        return "high", "The file says it comes from a music company"
     if tags.get("artist") and tags.get("title"):
-        return "maybe", "It looks like a released song (%s)" % tags.get("title")
+        return "maybe", "It looks like a famous song (%s)" % tags.get("title")
     if re.search(r"official|lyrics|audio song|full song|\(from .*\)", low):
         return "maybe", "The file name looks like a downloaded song"
     return "", ""
@@ -366,9 +392,9 @@ def copyright(project, ctx):
             continue
         risk, why = copyright_risk(a["src"])
         if risk:
-            out.append(Suggestion("copyright", "This music may get a copyright claim",
-                                  "%s. Check it with YouTube Checks before publishing, or use a free track." % why,
-                                  action="Find free music", at=float(a.get("start", 0)), level="warn",
+            out.append(Suggestion("copyright", "YouTube may block or mute this music",
+                                  "%s. Use free music instead to be safe." % why,
+                                  action="Find free music", skip="Keep it", at=float(a.get("start", 0)), level="warn",
                                   data={"aclip_id": a.get("id"), "risk": risk}))
     return out
 
@@ -388,10 +414,10 @@ def broll(project, ctx):
         qs, _kws = T.queries_for(text, top, fill_vague=False)
         if not qs:
             continue
-        out.append(Suggestion("broll", "B-roll for \u201c%s\u201d" % qs[0],
-                              "Video topic: %s. Nothing changes on screen from %s to %s" % (
-                                  ", ".join(top["words"][:2]) or "general", _fmt(s), _fmt(e)),
-                              action="Add", at=s, span=(s, e), data={"queries": qs, "topic": top, "range": (s, e)}))
+        out.append(Suggestion("broll", "Nothing changes on screen from %s to %s" % (_fmt(s), _fmt(e)),
+                              "Add pictures or clips about \u201c%s\u201d (your video is about %s)?" % (
+                                  qs[0], ", ".join(top["words"][:2]) or "this topic"),
+                              action="Add pictures", skip="No thanks", at=s, span=(s, e), data={"queries": qs, "topic": top, "range": (s, e)}))
     return out
 
 

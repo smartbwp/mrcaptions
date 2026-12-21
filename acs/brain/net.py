@@ -59,10 +59,10 @@ def can_use_internet(settings, online_fn=is_online):
 def status(settings, online_fn=is_online):
     """For the top-bar chip: ("online" | "offline" | "pc_only", plain text)."""
     if mode(settings) == "pc_only":
-        return "pc_only", "Brain on PC only"
+        return "pc_only", "Brain: this PC only"
     if online_fn():
-        return "online", "Brain online"
-    return "offline", "Brain offline (PC)"
+        return "online", "Brain: internet on"
+    return "offline", "Brain: no internet"
 
 
 class WaitQueue:

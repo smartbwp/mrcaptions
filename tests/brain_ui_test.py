@@ -84,6 +84,13 @@ def fake(self=None):
         check("Brain tab replaces the AI chat", w.ai_panel.chat_tab_btn.text().endswith("Brain") and
               w.ai_panel.stack.currentIndex() == 0 and brain().isVisibleTo(w))
         check("top bar shows the brain", hasattr(w, "brain_btn") and "Brain" in w.brain_btn.text())
+        ap = w.ai_panel
+        check("old AI chat controls are not on the Brain tab",
+              not any(x.isVisibleTo(w) for x in (ap.ref_btn, ap.chat_prov, ap.chat_model, ap.retry_btn, ap.meta_lbl,
+                                                 ap.attach_ctx_cb, ap.vision_cb, ap.stop_btn, ap.chat_box)),
+              [n for n in ("ref_btn", "chat_prov", "chat_model", "retry_btn", "meta_lbl", "attach_ctx_cb", "vision_cb",
+                           "stop_btn", "chat_box") if getattr(ap, n).isVisibleTo(w)])
+        check("chat box and Send are there", ap.inp.isVisibleTo(w) and ap.send_btn.isVisibleTo(w))
         for i in range(3):
             w.push_undo()
             w.clips[i]["speed"] = 1.2
@@ -121,6 +128,7 @@ def fake(self=None):
         check("chat ask answered by the brain, no AI call", not w.ai_panel._busy and
               "door knock" in w.ai_panel.convs.active()["messages"][-1]["content"],
               w.ai_panel.convs.active()["messages"][-1])
+        check("the chat shows once there is a message", w.ai_panel.chat_box.isVisibleTo(w))
         QTimer.singleShot(2500, guarded(s4))
 
     def s4():
@@ -129,6 +137,8 @@ def fake(self=None):
         widgets = [b.f_list.itemWidget(b.f_list.item(i)) for i in range(b.f_list.count())]
         names = [" ".join(lb.text() for lb in wd.findChildren(type(b.status))) for wd in widgets if wd]
         check("own sound found from the Urdu ask", any("Door Knock wooden" in n for n in names), (texts, names))
+        b.skip_all()
+        check("Skip all hides every suggestion", not b._card_list())
         # export doctor
         box_txt = []
 

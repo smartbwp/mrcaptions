@@ -559,13 +559,17 @@ class AIEditorPanel(QWidget):
         pr_row.addWidget(self.chat_prov, 1)
         pr_row.addWidget(self.chat_model, 1)
         pr_row.addWidget(flow_row(new_b, clr_b, spacing=5))
-        cl.addLayout(pr_row)
+        # The Brain tab stays clean: the AI provider for chat questions is picked on the Keys page
+        self.chat_ai_row = QWidget()
+        self.chat_ai_row.setLayout(pr_row)
 
         # Chat transcript display
         self.chat_box = QPlainTextEdit()
         self.chat_box.setObjectName("aiMsgBox")
         self.chat_box.setReadOnly(True)
         cl.addWidget(self.chat_box, 1)
+        self._chat_space = QWidget()  # takes the space while the chat is empty (the empty box is hidden)
+        cl.addWidget(self._chat_space, 1)
 
         # Edit Plan Preview Card
         self.plan_card = AIEditPlanWidget(self)
@@ -586,7 +590,10 @@ class AIEditorPanel(QWidget):
             sb.setObjectName("aiNeutralBtn")
             sb.clicked.connect(lambda _c=False, txt=cmd: self.inp.setPlainText(txt))
             sug_row.addWidget(sb)
-        cl.addLayout(sug_row)
+        # old AI-chat shortcuts: the Brain's suggestions and chat do these now
+        old_sug = QWidget()
+        old_sug.setLayout(sug_row)
+        old_sug.hide()
 
         self.ref_btn = QPushButton("🎬 Reference Video (Clone Style)")
         self.ref_btn.setStyleSheet(
@@ -596,7 +603,7 @@ class AIEditorPanel(QWidget):
         )
         self.ref_btn.setToolTip("Select any reference video (.mp4) so AI clones its editing style (colors, evidence board, zoom, transitions, captions & SFX)")
         self.ref_btn.clicked.connect(self._pick_ref_video)
-        cl.addWidget(self.ref_btn)
+        self.ref_btn.hide()
 
         # Context toggles + Undo AI + Copy/Retry
         opt_row = QHBoxLayout()
@@ -605,14 +612,16 @@ class AIEditorPanel(QWidget):
         self.attach_ctx_cb.setChecked(True)
         self.vision_cb = QCheckBox("Sample preview frame")
         self.vision_cb.setToolTip("Requires explicit confirmation & vision-capable model")
-        self.undo_ai_btn = QPushButton("↩ Undo AI")
+        self.undo_ai_btn = QPushButton("↩ Undo AI changes")
         self.undo_ai_btn.setObjectName("aiNeutralBtn")
         self.undo_ai_btn.setEnabled(False)
         self.undo_ai_btn.clicked.connect(self._undo_ai_changes)
         copy_b = QPushButton("Copy")
         copy_b.setObjectName("aiNeutralBtn")
         copy_b.clicked.connect(lambda: self._last_reply and QApplication.clipboard().setText(self._last_reply))
-        cl.addWidget(flow_row(self.attach_ctx_cb, self.vision_cb, copy_b, self.undo_ai_btn, spacing=6))
+        self.vision_cb.setChecked(False)
+        self._old_opts = flow_row(self.attach_ctx_cb, self.vision_cb, copy_b, spacing=6)
+        self._old_opts.hide()  # the Brain always sends what it knows about the project with a question
 
         # Attached Reference Video pill (hidden until user selects a reference video)
         self.ref_bar = QFrame()
@@ -634,7 +643,7 @@ class AIEditorPanel(QWidget):
 
         # Input box + Send/Stop/Retry
         self.inp = QPlainTextEdit()
-        self.inp.setPlaceholderText("Ask the brain: 'B-roll laga do', 'darwaze ki awaz dhoondo', 'khamoshi kaat do'...")
+        self.inp.setPlaceholderText("Ask the Brain in any language, like 'khamoshi kaat do' or 'darwaze ki awaz dhoondo'")
         self.inp.setMaximumHeight(68)
         act_row = QHBoxLayout()
         act_row.setSpacing(6)
@@ -643,18 +652,27 @@ class AIEditorPanel(QWidget):
         self.stop_btn = QPushButton("Stop")
         self.stop_btn.setObjectName("aiNeutralBtn")
         self.stop_btn.setEnabled(False)
+        self.stop_btn.hide()
         self.stop_btn.clicked.connect(self._stop_generation)
         self.retry_btn = QPushButton("Retry")
         self.retry_btn.setObjectName("aiNeutralBtn")
         self.retry_btn.clicked.connect(self._retry_last)
-        self.send_btn = QPushButton("▶ Send")
+        self.send_btn = QPushButton("Send")
         self.send_btn.setObjectName("aiGreenBtn")
         self.send_btn.clicked.connect(self._send_clicked)
         self.meta_lbl.setWordWrap(True)
         self.meta_lbl.setMinimumWidth(0)
-        act_row.addWidget(self.meta_lbl, 1)
+        self.meta_lbl.hide()
+        self.retry_btn.hide()
+        self.stop_btn.hide()       # shows only while an answer is coming
+        self.undo_ai_btn.hide()    # shows only after the chat changed the video
+        self.clear_chat_btn = QPushButton("Clear chat")
+        self.clear_chat_btn.setObjectName("aiNeutralBtn")
+        self.clear_chat_btn.clicked.connect(self._clear_chat)
+        act_row.addWidget(self.undo_ai_btn)
+        act_row.addWidget(self.clear_chat_btn)
+        act_row.addStretch(1)
         act_row.addWidget(self.stop_btn)
-        act_row.addWidget(self.retry_btn)
         act_row.addWidget(self.send_btn)
         cl.addWidget(self.inp)
         cl.addLayout(act_row)
@@ -663,7 +681,17 @@ class AIEditorPanel(QWidget):
         # ---- Page 1: Provider Settings ----
         self.prov_settings = AIProviderSettingsWidget(self.router, self)
         self.prov_settings.providers_changed.connect(self._sync_chat_providers)
-        self.stack.addWidget(self.prov_settings)
+        keys_w = QWidget()
+        kl = QVBoxLayout(keys_w)
+        kl.setContentsMargins(10, 8, 10, 0)
+        kl.setSpacing(4)
+        kh = QLabel("Brain chat: questions the Brain can't answer on this PC go to this AI")
+        kh.setStyleSheet("color:#A7B2AD;font-size:11px;")
+        kh.setWordWrap(True)
+        kl.addWidget(kh)
+        kl.addWidget(self.chat_ai_row)
+        kl.addWidget(self.prov_settings, 1)
+        self.stack.addWidget(keys_w)
 
         # ---- Page 2: 1-Click Documentary Templates Pack ----
         self.doc_page = self._build_doc_templates_page()
@@ -1689,12 +1717,15 @@ class AIEditorPanel(QWidget):
 
     def _render_conversation(self):
         msgs = self.convs.active().get("messages") or []
+        self.chat_box.setVisible(bool(msgs))
+        self._chat_space.setVisible(not msgs)
+        self.clear_chat_btn.setVisible(bool(msgs))
         if not msgs:
-            self.chat_box.setPlainText("Welcome to MrCaptions AI Auto Editor.\nAsk to remove silence, add B-roll, polish captions, split/trim, add effects, or adjust audio.")
+            self.chat_box.setPlainText("")
             return
         blocks = []
         for m in msgs:
-            who = "You" if m["role"] == "user" else "AI"
+            who = "You" if m["role"] == "user" else "Brain"
             blocks.append(f"[{who}]\n{m.get('content', '').strip()}")
         self.chat_box.setPlainText("\n\n".join(blocks))
         sb = self.chat_box.verticalScrollBar()
@@ -1813,13 +1844,14 @@ class AIEditorPanel(QWidget):
         if record_user:
             self.convs.add_message("user", prompt_txt)
         self._render_conversation()
-        self.chat_box.appendPlainText("\n[AI]\nThinking...")
+        self.chat_box.appendPlainText("\n[Brain]\nThinking...")
 
         self._busy = True
         self._cancel.clear()
         self._stream_buf = []
         self.send_btn.setEnabled(False)
         self.stop_btn.setEnabled(True)
+        self.stop_btn.show()
         self._discard_pending_plan()
 
         ctx = extract_project_context(self.win) if self.attach_ctx_cb.isChecked() else {"project_id": "current_project"}
@@ -1869,13 +1901,14 @@ class AIEditorPanel(QWidget):
         # Replace final placeholder cleanly on first chunk
         if len(self._stream_buf) == 1:
             self._render_conversation()
-            self.chat_box.appendPlainText("\n[AI]\n")
+            self.chat_box.appendPlainText("\n[Brain]\n")
         self.chat_box.insertPlainText(c)
 
     def _on_gen_finished(self, res):
         self._busy = False
         self.send_btn.setEnabled(True)
         self.stop_btn.setEnabled(False)
+        self.stop_btn.hide()
         resp = res["response"]
         self._last_reply = resp.text
         plan = res.get("plan")
@@ -1887,14 +1920,15 @@ class AIEditorPanel(QWidget):
             self._pending_plan = (plan, res.get("context") or {})
             self.plan_card.show_preview(build_preview(plan, res.get("context") or {}))
         elif val_err:
-            self.chat_box.appendPlainText(f"\n[Plan Blocked]: {val_err}")
+            self.chat_box.appendPlainText(f"\n[Brain]\nI did not change the video, because: {val_err}")
 
     def _on_gen_failed(self, msg):
         self._busy = False
         self.send_btn.setEnabled(True)
         self.stop_btn.setEnabled(False)
+        self.stop_btn.hide()
         self._render_conversation()
-        self.chat_box.appendPlainText(f"\n[AI Error]: {msg}")
+        self.chat_box.appendPlainText(f"\n[Brain]\nSorry, the AI could not answer this time: {msg}")
 
     def _edit_pending_plan(self):
         if not self._pending_plan:
@@ -1930,6 +1964,7 @@ class AIEditorPanel(QWidget):
         res = self.executor.execute_plan(self.win, plan)
         self._discard_pending_plan()
         self.undo_ai_btn.setEnabled(self.executor.history.can_undo(self.win))
+        self.undo_ai_btn.setVisible(self.undo_ai_btn.isEnabled())
         if res.get("ok"):
             lines = [f"\n✔ Applied {res['applied']}/{res['total']} edit(s)."]
             for st in (res.get("results") or []):
@@ -1944,5 +1979,6 @@ class AIEditorPanel(QWidget):
     def _undo_ai_changes(self):
         entry = self.executor.history.undo_last(self.win)
         self.undo_ai_btn.setEnabled(self.executor.history.can_undo(self.win))
+        self.undo_ai_btn.setVisible(self.undo_ai_btn.isEnabled())
         if entry:
             self.chat_box.appendPlainText(f"\n↩ Undid AI batch: {entry['summary']}")

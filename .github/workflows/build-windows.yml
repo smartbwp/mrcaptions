@@ -87,6 +87,24 @@ jobs:
           }
           if ($fail) { throw "$fail test file(s) failed" }
 
+      - name: Brain tab pictures (for the release report)
+        continue-on-error: true
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          $env:PATH = "$PWD\bin;$env:PATH"
+          $p = Start-Process .venv\Scripts\python.exe -ArgumentList "tests\brain_shots.py", "temp\brain_shots" -NoNewWindow -PassThru `
+                 -RedirectStandardOutput "temp\brain_shots.out" -RedirectStandardError "temp\brain_shots.err"
+          if (-not $p.WaitForExit(300000)) { $p.Kill(); Write-Host "TIMEOUT brain_shots" }
+          Get-Content "temp\brain_shots.out", "temp\brain_shots.err" | Select-Object -Last 30
+          Get-ChildItem temp\brain_shots -Filter *.png -ErrorAction SilentlyContinue | ForEach-Object {
+            $b = [Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName))
+            Write-Host "PNGSTART $($_.Name)"
+            for ($i = 0; $i -lt $b.Length; $i += 4000) { Write-Host ("PNG " + $b.Substring($i, [Math]::Min(4000, $b.Length - $i))) }
+            Write-Host "PNGEND $($_.Name)"
+          }
+
       - name: Drag and drop of sound files (Windows FFmpeg, Unicode names)
         id: droptest
         continue-on-error: true

@@ -31,7 +31,8 @@ class Suggestion:
     kind: str                      # one of BASE_WEIGHT's keys (or a new one)
     title: str                     # short, plain words: "3 silences found (2.4 s in total)"
     detail: str = ""               # one line: where and why
-    action: str = "Fix"            # button label: "Cut all", "Add", "Show"
+    action: str = "Fix"            # button label: what pressing it does, in plain words: "Remove first try"
+    skip: str = "Skip"             # label of the "no" button: "Keep both", "Leave it"
     at: float = None               # timeline seconds to jump to, if any
     span: tuple = None             # (start, end) on the timeline to mark, if any
     data: dict = field(default_factory=dict)   # what the UI needs to apply it

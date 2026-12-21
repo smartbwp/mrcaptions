@@ -99,7 +99,7 @@ def suggestions(project, ctx):
         "habit", ("Do the same on the other %d clips?" % len(todo)) if len(todo) > 1 else
         "Do the same on the last clip?",
         "You set %s on %d clip%s." % (words, len(done_ids), "" if len(done_ids) == 1 else "s"),
-        action=("Apply to all %d" % len(todo)) if len(todo) > 1 else "Apply",
+        action=("Do it on all %d" % len(todo)) if len(todo) > 1 else "Do it", skip="No",
         data={"fields": fields, "clip_ids": [c["id"] for c in todo], "talking_ids": talking},
     )]
 
