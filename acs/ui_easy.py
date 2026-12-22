@@ -737,32 +737,23 @@ def _guard(w, fn):
 
 # ====================================================================================== empty timeline
 class _DropHint(QFrame):
-    """A big drop area over the empty timeline: drag media here or click Import."""
+    """An Import button under the "Drag material here" text of an empty timeline (drag and drop already works;
+    this gives a click as well)."""
 
     def __init__(self, w, parent):
         super().__init__(parent)
         self.w = w
         self.setObjectName("easyDropHint")
-        self.setAttribute(Qt.WA_TransparentForMouseEvents, False)
-        self.setStyleSheet(
-            "QFrame#easyDropHint{background:rgba(62,167,106,0.06);border:1.5px dashed #3B4652;border-radius:10px;}"
-            "QLabel{background:transparent;border:none;color:%s;}" % DS.TEXT_SECONDARY)
+        self.setStyleSheet("QFrame#easyDropHint{background:transparent;border:none;}")
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(16, 6, 16, 6)
-        lay.addStretch(1)
-        ic = QLabel("⤓")
-        ic.setStyleSheet("font-size:22px;color:#3EA76A;")
-        lay.addWidget(ic)
-        t = QLabel("Drag and drop video, audio or pictures here to start")
-        t.setStyleSheet("font-size:13px;font-weight:600;color:%s;" % DS.TEXT_PRIMARY)
-        lay.addWidget(t)
-        b = QPushButton("＋  Import")
+        lay.setContentsMargins(0, 0, 0, 0)
+        b = QPushButton("＋  Import media")
         b.setCursor(Qt.PointingHandCursor)
         b.setObjectName("accent")
+        b.setToolTip("Import video, audio or pictures  (Ctrl+I)")
         b.clicked.connect(lambda: w.import_media())
         lay.addWidget(b)
-        lay.addStretch(1)
-        self.setAcceptDrops(False)  # drops fall through to the timeline below, which takes them
+        self.btn = b
 
     def place(self):
         tl = self.w.tl
@@ -773,9 +764,14 @@ class _DropHint(QFrame):
         self.setVisible(empty)
         if not empty:
             return
-        y = getattr(tl, "RULER", 26) + 8
-        h = max(54, min(120, p.height() - y - 16))
-        self.setGeometry(16, y, max(200, p.width() - 32), h)
+        cap_y = getattr(tl, "CAP_Y", 30)
+        bot = min(tl.height() - 12, getattr(tl, "SFX_Y", 200) + getattr(tl, "SFX_H", 30))
+        h = max(60, bot - cap_y - 8)
+        cx = 20 + max(300, tl.width() - 40) / 2.0
+        cy = cap_y + 4 + h / 2.0
+        pt = tl.mapTo(p, QPointF(cx, cy).toPoint()) if p is not tl else QPointF(cx, cy).toPoint()
+        sz = self.btn.sizeHint()
+        self.setGeometry(int(pt.x() - sz.width() / 2), int(pt.y() + 16), sz.width(), sz.height())
         self.raise_()
 
 
