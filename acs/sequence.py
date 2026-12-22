@@ -459,6 +459,15 @@ def _atempo(sp):
     return ",".join(out)
 
 
+def speed_audio(c, sp=None):
+    """The sound of a sped-up / slowed clip: by default the voice keeps its pitch (atempo); with the clip's
+    "Change pitch" switch on it goes higher / lower with the speed, like a tape (input is 48 kHz here)."""
+    sp = speed(c) if sp is None else sp
+    if c.get("pitch") and abs(sp - 1.0) > 1e-3:
+        return "asetrate=%d,aresample=48000" % int(round(48000 * sp))
+    return _atempo(sp)
+
+
 ZOOM = 0.12  # slow push: 12 % over the clip
 
 
@@ -873,7 +882,7 @@ def build_graph(clips, aclips, W, H, fps, bg="#000000", first_input=0, fast=Fals
         else:
             fc.append("color=c=%s:s=%dx%d:r=%.3f:d=%.3f,format=yuv420p,settb=AVTB[v%d]" % (col, W, H, fps, d, i))
         if info.get("has_audio"):
-            at = _atempo(sp)
+            at = speed_audio(c, sp)
             from . import motion as _M
             ve = _M.vol_expr(c, d)  # volume keyframes / fades: a volume curve over the clip's time
             vol = ("volume='%s':eval=frame" % ve) if ve else ("volume=%.3f" % c["vol"])
@@ -926,7 +935,7 @@ def build_graph(clips, aclips, W, H, fps, bg="#000000", first_input=0, fast=Fals
             from . import motion as _M
             ve = _M.vol_expr(a, dur(a))
             vol = ("volume='%s':eval=frame" % ve) if ve else ("volume=%.3f" % a["vol"])
-            at = _atempo(speed(a))
+            at = speed_audio(a)
             vfx_a = vfx
             fc.append("[%d:a]aformat=sample_rates=48000:channel_layouts=stereo,%s%s%s,"
                       "atrim=duration=%.3f,asetpts=PTS-STARTPTS,adelay=%d:all=1[x%d]"

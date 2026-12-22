@@ -921,7 +921,10 @@ class SpeedPanel(QWidget):
             b.clicked.connect(lambda _=False, x=val: self.set_speed(x))
             presets.addWidget(b)
         presets.addStretch(1)
-        pv.addWidget(_card("Speed", _hrow(self.sl, self.sp), presets, self.len_lbl,
+        self.pitch = QCheckBox("Change pitch (the voice goes higher when faster, lower when slower)")
+        self.pitch.setToolTip("Off: the voice keeps its own pitch at any speed.")
+        self.pitch.toggled.connect(self._pitch)
+        pv.addWidget(_card("Speed", _hrow(self.sl, self.sp), presets, self.len_lbl, self.pitch,
                            reset=lambda: self.set_speed(1.0)))
         self.stack.addWidget(pn)
         # Curve: the existing ramp list moves here
@@ -999,6 +1002,19 @@ class SpeedPanel(QWidget):
         w._seq_changed(keep_player=False)
         w._clip_tab_sync()
 
+    def _pitch(self, on):
+        if self._sync:
+            return
+        c = self.w._sel_clip()
+        if c is None:
+            return
+        self.w.push_undo()
+        if on:
+            c["pitch"] = True
+        else:
+            c.pop("pitch", None)
+        self.w.autosave()
+
     def sync(self):
         c = self.w._sel_clip()
         self.setEnabled(c is not None)
@@ -1008,6 +1024,8 @@ class SpeedPanel(QWidget):
         self._sync = True
         self.sl.setValue(self.to_pos(sp))
         self.sp.setValue(sp)
+        self.pitch.setChecked(bool(c.get("pitch")))
+        self.pitch.setVisible(bool((c.get("info") or {}).get("has_audio")))
         self._sync = False
         self._show_len(sp)
 
@@ -1152,6 +1170,25 @@ def easy_clip_pages(w):
     # Speed: Normal / Curve
     spd = SpeedPanel(w)
     w._easy_speed = spd
+
+    def follow_pitch():
+        """The player: pitch kept (default) or going with the speed, for the clip under the playhead."""
+        pl = getattr(w, "player", None)
+        if pl is None or not hasattr(pl, "setPitchCompensation") or not w.clips:
+            return
+        j, _st = Q.locate(w.clips, w.cur_t())
+        want = not (0 <= j < len(w.clips) and w.clips[j].get("pitch"))
+        if getattr(w, "_easy_pitch_comp", None) != want:
+            try:
+                pl.setPitchCompensation(want)
+            except Exception:
+                pass
+            w._easy_pitch_comp = want
+    pt = QTimer(w)
+    pt.setInterval(300)
+    pt.timeout.connect(follow_pitch)
+    pt.start()
+    w._easy_pitch_timer = pt
     spd.curve_v.addWidget(_card("Curve", _form(("Preset", w.c_ramp)),
                                 QLabel("Montage, Hero and Bullet change the speed over the clip.")))
     w.c_speed.hide()  # the free slider replaces the short list (the list stays for old code that reads it)

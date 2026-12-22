@@ -190,12 +190,19 @@ def fake(self=None):
         w._easy_speed.set_speed(0.3)
         check("free speed 0.3x (not in the old list) lengthens the clip",
               abs(Q.speed(w.clips[0]) - 0.3) < 1e-3 and Q.dur(w.clips[0]) > d0 * 3.0, (Q.speed(w.clips[0]), Q.dur(w.clips[0])))
+        w._easy_speed.pitch.setChecked(True)
+        _a, g2, _n = Q.build_graph(w.clips, [], 640, 360, 30.0)
+        check("Change pitch: the export uses asetrate instead of atempo", "asetrate=14400" in g2 and "atempo" not in g2,
+              g2[:200])
+        w._easy_speed.pitch.setChecked(False)
+        _a, g3, _n = Q.build_graph(w.clips, [], 640, 360, 30.0)
+        check("Pitch kept by default (atempo)", "atempo" in g3 and "asetrate" not in g3)
         w._easy_speed.set_speed(7.5)
         check("free speed 7.5x", abs(Q.speed(w.clips[0]) - 7.5) < 1e-3)
         w._easy_speed.sync()
         check("the slider and number show the clip's speed", abs(w._easy_speed.sp.value() - 7.5) < 0.01)
-        w.undo()
-        w.undo()
+        for _ in range(4):  # 7.5x, pitch off, pitch on, 0.3x
+            w.undo()
         check("undo brings the speed back", abs(Q.speed(w.clips[0]) - 1.0) < 1e-3, Q.speed(w.clips[0]))
         key("Shift+B")
         check("Shift+B opens the curve presets", w._easy_speed.stack.currentIndex() == 1)
