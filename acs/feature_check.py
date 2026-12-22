@@ -34,6 +34,7 @@ def run(holder, log_path, exit_code=None):
     def step():
         w = holder.get("w")
         try:
+            w.autosave = lambda *_a, **_k: None  # no project is written either
             lines.append("MrCaptions %s build %s, exe %s" % (__version__, build_id(), sys.executable))
             anim = templates.in_category("Animated", [], "")
             check("Animated templates in this build", len(anim) >= 15, len(anim))
@@ -47,6 +48,20 @@ def run(holder, log_path, exit_code=None):
             uni = getattr(w, "uni_in", None)
             check("Uniform scale switch in the Style tab", uni is not None)
             if uni is not None:
+                tabs = getattr(w, "details_tabs", None)
+                old_tab = tabs.currentIndex() if tabs is not None else -1
+                for i in range(tabs.count() if tabs is not None else 0):
+                    if tabs.widget(i).isAncestorOf(uni):
+                        tabs.setCurrentIndex(i)
+                QApplication.processEvents()
+                top = tabs if tabs is not None else w
+
+                def rows_shown():
+                    xs = [w._sx_lbl, w.sx_in, w._sy_lbl, w.sy_in]
+                    boxes = getattr(w, "_style_value_boxes", {}) or {}
+                    xs += [boxes[k] for k in ("sx_in", "sy_in") if k in boxes]
+                    return [x.isVisibleTo(top) for x in xs]
+
                 was = uni.isChecked()
                 lines.append("     Uniform scale was %s in this user's settings (scale_x %s, scale_y %s)" % (
                     "on" if was else "off", w.opts.get("scale_x"), w.opts.get("scale_y")))
@@ -56,13 +71,17 @@ def run(holder, log_path, exit_code=None):
                 st = w.style()
                 check("Uniform off: width/height stretch reaches the caption style",
                       (round(st["scale_x"], 2), round(st["scale_y"], 2)) == (1.5, 0.8), (st["scale_x"], st["scale_y"]))
-                check("Uniform off: Scale Width / Height shown", w.sx_in.isVisibleTo(w) or w._sx_lbl.isVisibleTo(w))
+                QApplication.processEvents()
+                check("Uniform off: Scale Width / Height shown with their names", all(rows_shown()), rows_shown())
                 uni.setChecked(True)
                 st = w.style()
                 check("Uniform on: normal shape again", (st["scale_x"], st["scale_y"]) == (1.0, 1.0),
                       (st["scale_x"], st["scale_y"]))
-                check("Uniform on: Scale Width / Height hidden", not w._sx_lbl.isVisibleTo(w))
+                QApplication.processEvents()
+                check("Uniform on: Scale Width / Height hidden", not any(rows_shown()), rows_shown())
                 uni.setChecked(was)
+                if tabs is not None and old_tab >= 0:
+                    tabs.setCurrentIndex(old_tab)
         except Exception:
             import traceback
             lines.append("FAIL the check itself raised\n" + traceback.format_exc())

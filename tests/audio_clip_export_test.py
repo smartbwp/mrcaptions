@@ -13,6 +13,10 @@ import threading
 import wave
 
 os.environ.setdefault("MRC_NO_TELEMETRY", "1")
+try:  # Windows' console code page can't print the window's emoji labels
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import numpy as np  # noqa: E402
