@@ -58,15 +58,20 @@ def fake(self=None):
         w._relayout_tl_toolbar()
         # 1 toolbar
         ids = [it[0] for it in w._tl_bar_items]
-        check("toolbar keeps all 19 tools once", len(ids) == 19 and len(set(ids)) == 19, ids)
-        check("toolbar order starts select, blade, undo", ids[:3] == ["select", "trim", "undo"], ids[:3])
+        # 1.4.6 easy editing: Select + Blade became one cursor-mode button with a list, Marker and Voice-over joined
+        check("toolbar keeps all tools once (19 - Select - Blade + cursor + Marker + Voice-over)",
+              len(ids) == 20 and len(set(ids)) == 20, ids)
+        check("toolbar order starts cursor mode, undo, redo", ids[:3] == ["mode", "undo", "redo"], ids[:3])
         btns = [it[5] for it in w._tl_bar_items]
-        check("tool buttons icon-only, 32 px", all(b.toolButtonStyle() == Qt.ToolButtonIconOnly and b.width() == 32 for b in btns))
+        check("tool buttons icon-only, 32 px (cursor button 42 px with its list arrow)",
+              all(b.toolButtonStyle() == Qt.ToolButtonIconOnly and b.width() == (42 if it[0] == "mode" else 32)
+                  for b, it in zip(btns, w._tl_bar_items)))
         split_b = w._tl_registry["split"]
         check("tooltip keeps name and shortcut", "Split" in split_b.toolTip() and "Ctrl+B" in split_b.toolTip(), split_b.toolTip())
         check("all tools shown at 1600 px", not any(b.isHidden() for b in btns), [it[0] for it in w._tl_bar_items if it[5].isHidden()])
-        check("overflow actions still match buttons", len(w._tl_overflow_acts) == 19 and
-              all(b is it[5] and a.text().split("\t")[0] == it[2] for (b, a), it in zip(w._tl_overflow_acts, w._tl_bar_items)))
+        check("overflow actions still match buttons", len(w._tl_overflow_acts) == 20 and
+              all(b is it[5] and (it[0] in ("mode", "marker", "voiceover") or a.text().split("\t")[0] == it[2])
+                  for (b, a), it in zip(w._tl_overflow_acts, w._tl_bar_items)))
         n0 = len(w.clips)
         w.seek(2.0)
         w.csel = ("v", 0)

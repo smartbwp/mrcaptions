@@ -467,6 +467,8 @@ def main():
         w = MainWindow(settings, state)
         from . import ui_simple
         ui_simple.apply(w)
+        from . import ui_easy
+        ui_easy.apply(w)
 
         def switch(code):
             settings["ui_lang"] = code
