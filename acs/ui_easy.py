@@ -1245,6 +1245,97 @@ def _open_clip_page(w, key, curve=False):
         w._easy_speed.show_curve(curve)
 
 
+# ====================================================================================== Details > Layer sub-tabs
+_LAYER_PAGES = [
+    ("text", "Text", ("Text", "Font", "Size", "Weight", "Alignment", "Colors", "Style")),
+    ("animation", "Animation", ("Entrance Anim", "Exit Anim", "Loop Anim", "Anim Preset", "In / Out Dur",
+                                "Speed / Delay", "Loop / Count", "Dir / Easing", "Anim Intensity")),
+    ("basic", "Position", ("Position X", "Position Y", "Rotation", "Flip", "Opacity", "Start / End", "Duration")),
+]
+
+
+def easy_layer_pages(w):
+    """Details > Layer (a text or sticker): the long form becomes Text / Animation / Position sub-tabs. The rows
+    move with their own labels, so the code that shows and hides them for stickers keeps working."""
+    fld = getattr(w, "dly_text", None)
+    if fld is None or fld.parentWidget() is None:
+        return
+    page = fld.parentWidget()
+    v = page.layout()
+    form = None
+    for k in range(v.count()):
+        lay = v.itemAt(k).layout()
+        if isinstance(lay, QFormLayout) and lay.indexOf(fld) >= 0:
+            form = lay
+            break
+    if form is None:
+        return
+    rows = []
+    while form.rowCount():
+        res = form.takeRow(0)
+        lw = res.labelItem.widget() if res.labelItem is not None else None
+        fi = res.fieldItem
+        field = (fi.widget() or fi.layout()) if fi is not None else None
+        rows.append((lw.text() if isinstance(lw, QLabel) else "", lw, field))
+    idx = v.indexOf(form)
+    v.removeItem(form)
+    bar = QHBoxLayout()
+    bar.setSpacing(0)
+    grp = QButtonGroup(page)
+    grp.setExclusive(True)
+    stack = QStackedWidget()
+    btns, forms = {}, {}
+    for n, (key, lbl, _names) in enumerate(_LAYER_PAGES):
+        b = QPushButton(lbl)
+        b.setCheckable(True)
+        b.setStyleSheet(_sub_tab_css())
+        b.setCursor(Qt.PointingHandCursor)
+        grp.addButton(b, n)
+        bar.addWidget(b)
+        btns[key] = b
+        pg = QWidget()
+        f = QFormLayout(pg)
+        f.setContentsMargins(0, 6, 0, 0)
+        f.setSpacing(7)
+        f.setRowWrapPolicy(QFormLayout.WrapLongRows)
+        f.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+        forms[key] = f
+        stack.addWidget(pg)
+    bar.addStretch(1)
+    grp.idClicked.connect(stack.setCurrentIndex)
+    where = {}
+    for key, _lbl, names in _LAYER_PAGES:
+        for nm in names:
+            where[nm] = key
+    for txt, lw, field in rows:
+        key = where.get(txt, "basic")
+        if field is None:
+            continue
+        if lw is not None:
+            if isinstance(field, QWidget):
+                forms[key].addRow(lw, field)
+            else:
+                forms[key].addRow(lw, field)
+        else:
+            forms[key].addRow(field) if isinstance(field, QWidget) else forms[key].addRow(field)
+    v.insertLayout(idx, bar)
+    v.insertWidget(idx + 1, stack)
+    btns["text"].setChecked(True)
+    w._easy_layer_btns = btns
+    w._easy_layer_stack = stack
+    old_sync = w._sync_layer_det
+
+    def sync_layer_det():
+        old_sync()
+        lay = w._dly_cur() if hasattr(w, "_dly_cur") else None
+        is_text = lay is None or lay.get("kind", "text") not in ("sticker", "logo", "subscribe", "arrow", "emoji")
+        btns["text"].setVisible(is_text)
+        if not is_text and stack.currentIndex() == 0:
+            btns["basic"].setChecked(True)
+            stack.setCurrentIndex(2)
+    w._sync_layer_det = sync_layer_det
+
+
 # ====================================================================================== main-track transform
 _MAIN_PROPS = ("x", "y", "s", "r")
 
@@ -1751,8 +1842,8 @@ def easy_settings(w):
 # ====================================================================================== apply
 def apply(w):
     """Each part on its own: one failing leaves the others and the window working."""
-    for fn in (easy_toolbar, easy_keys, easy_drop_hint, easy_main_transform, easy_clip_pages, easy_settings,
-               easy_cover):
+    for fn in (easy_toolbar, easy_keys, easy_drop_hint, easy_main_transform, easy_clip_pages, easy_layer_pages,
+               easy_settings, easy_cover):
         try:
             fn(w)
         except Exception:

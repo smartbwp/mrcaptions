@@ -256,6 +256,13 @@ def fake(self=None):
         n_l = len(w.ov["layers"])
         key("Ctrl+T")
         check("Ctrl+T adds a text", len(w.ov["layers"]) == n_l + 1 and w.ov["layers"][-1]["kind"] == "text")
+        pump()
+        lb = getattr(w, "_easy_layer_btns", {})
+        check("Details > Layer has Text / Animation / Position sub-tabs, text fields on Text",
+              set(lb) == {"text", "animation", "basic"} and lb["text"].isVisibleTo(lb["text"].parentWidget())
+              and w._easy_layer_stack.widget(0).isAncestorOf(w.dly_text)
+              and w._easy_layer_stack.widget(1).isAncestorOf(w.dly_anim)
+              and w._easy_layer_stack.widget(2).isAncestorOf(w.dly_x))
         w.seek(0.5)
         w.csel = w.tl.csel = ("", -1)
         key("Shift+X")
