@@ -5,10 +5,12 @@ and deterministic time-based rendering (`acs.fx_ops` + QPainter draw layers).
 """
 from __future__ import annotations
 
+import logging
 import math
 import os
 import random
 import subprocess
+import time
 
 import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt
@@ -32,6 +34,8 @@ from .fx_registry import (
     resolve_params,
     search_effects,
 )
+
+log = logging.getLogger(__name__)
 
 FPS = 30.0
 _WB_GRID_CACHE = {}
@@ -563,6 +567,9 @@ def apply_frame_ops_bgr(arr_bgr_f32: np.ndarray, items, t: float, fast: bool = F
             par = dict(par, quality="Low")
         lt = max(0.0, float(t) - float(e.get("start", 0.0)))
         cur = fn(cur, k, par, float(t), lt, e.get("id") or fid)
+        if cur.dtype != np.float32:
+            # 64-bit pixels make every later effect about twice as slow
+            cur = cur.astype(np.float32)
     return cur
 
 
@@ -684,12 +691,17 @@ def clip_ffmpeg_filters(clip_fx) -> list[str]:
 
 def render_bgra_frame(bgra_bytes: bytes, items, t: float, W: int, H: int, include_draw: bool = False) -> bytes:
     """Process one BGRA raw frame (identical math to frame_image + optional draw overlays)."""
-    arr = np.frombuffer(bgra_bytes, dtype=np.uint8).reshape(H, W, 4).copy()
+    src = np.frombuffer(bgra_bytes, dtype=np.uint8).reshape(H, W, 4)
     act_frame = [e for e in active(items, t) if resolve_id(e.get("fx", "")) in OPS.RENDERERS]
+    arr = np.empty((H, W, 4), dtype=np.uint8)
     if act_frame:
-        out_f = apply_frame_ops_bgr(arr[..., :3].astype(np.float32), act_frame, t)
+        out_f = apply_frame_ops_bgr(src[..., :3].astype(np.float32), act_frame, t)
+        if not out_f.flags.writeable or out_f.dtype != np.float32:
+            out_f = out_f.astype(np.float32)
         np.clip(out_f, 0.0, 255.0, out=out_f)
-        arr[..., :3] = out_f.astype(np.uint8)
+        arr[..., :3] = out_f  # the same truncation as astype(np.uint8)
+    else:
+        arr[..., :3] = src[..., :3]
     arr[..., 3] = 255
     if include_draw:
         qim = QImage(arr.data, W, H, W * 4, QImage.Format_RGB32)
@@ -801,6 +813,15 @@ def draw_frames(items, W, H, total, work, cancel=None, prog=None):
     return lst
 
 
+def fx_worker_count(cpus=None):
+    """Threads that run the frame effects during export. The NumPy maths lets threads run side by side,
+    so every core helps; on a big CPU two are left for FFmpeg, which reads and writes the video."""
+    n = int(cpus if cpus is not None else (os.cpu_count() or 4))
+    if n <= 8:
+        return max(2, n)
+    return max(8, min(28, n - 2))
+
+
 def apply_export_fx(base_args, base_fc, vin, next_idx, fx_items, W, H, fps, total, work, cancel=None, prog=None):
     """Pre-process ONLY active frame-effect time spans [a, b] through the shared Python/NumPy engine
     and splice them cleanly over [vin] so export matches preview pixel-for-pixel with minimal RAM."""
@@ -846,7 +867,7 @@ def apply_export_fx(base_args, base_fc, vin, next_idx, fx_items, W, H, fps, tota
     else:
         fxW, fxH = int(W), int(H)
     frame_bytes = fxW * fxH * 4
-    fx_workers = min(8, max(2, os.cpu_count() or 4))
+    fx_workers = fx_worker_count()
     # When one effect span covers the whole video (documentary looks do), the decode pass below already
     # runs the full graph. Keep its audio too and let the final pass start from the finished span, instead
     # of decoding and compositing every source a second time only to hide it under the overlay.
@@ -882,6 +903,7 @@ def apply_export_fx(base_args, base_fc, vin, next_idx, fx_items, W, H, fps, tota
         import threading as _th
 
         est_frames = max(1, int(round((b - a) * float(fps))))
+        t_span = time.perf_counter()
         hw = M.gpu_encoder()
         enc_attempts = [hw, None] if hw else [None]
         last_err = ""
@@ -901,7 +923,7 @@ def apply_export_fx(base_args, base_fc, vin, next_idx, fx_items, W, H, fps, tota
             enc_err_fh = open(enc_err_log, "wb")
             dec_p = subprocess.Popen(dec_cmd, stdout=subprocess.PIPE, stderr=dec_err_fh, creationflags=flags)
             enc_p = subprocess.Popen(enc_cmd, stdin=subprocess.PIPE, stderr=enc_err_fh, creationflags=flags)
-            write_q = _q.Queue(maxsize=12)
+            write_q = _q.Queue(maxsize=max(12, fx_workers * 2))
             write_err = [None]
 
             def _writer(q=write_q, ep=enc_p, we=write_err):
@@ -988,6 +1010,10 @@ def apply_export_fx(base_args, base_fc, vin, next_idx, fx_items, W, H, fps, tota
             last_err = (enc_err or dec_err or f"dec_rc={dec_p.returncode} enc_rc={enc_p.returncode} frames={fi}")
         if not span_ok:
             raise RuntimeError("FX span render failed: " + last_err[-400:])
+        took = max(1e-6, time.perf_counter() - t_span)
+        log.info("Effects span %d/%d: %d frames at %dx%d in %.1f s (%.0f fps, %d threads, %s)",
+                 si + 1, len(merged), fi, fxW, fxH, took, fi / took, fx_workers,
+                 ",".join(sorted({resolve_id(e.get("fx", "")) for e in span_fx})))
 
         up_scale = (",scale=%d:%d:flags=lanczos" % (int(W), int(H))) if (fxW, fxH) != (int(W), int(H)) else ""
         if full_cover and os.path.isfile(full_wav) and os.path.getsize(full_wav) > 44:

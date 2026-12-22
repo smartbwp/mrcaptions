@@ -152,11 +152,12 @@ def _sample_bilinear(arr: np.ndarray, my: np.ndarray, mx: np.ndarray) -> np.ndar
     H, W = arr.shape[:2]
     mx = np.clip(mx, 0.0, W - 1.001)
     my = np.clip(my, 0.0, H - 1.001)
-    mx, my = np.broadcast_arrays(mx, my)
+    mx, my = np.broadcast_arrays(np.asarray(mx, dtype=np.float32), np.asarray(my, dtype=np.float32))
     x0 = mx.astype(np.int32)
     y0 = my.astype(np.int32)
-    wx = (mx - x0)[..., None]
-    wy = (my - y0)[..., None]
+    # float32 weights: float32 - int32 would turn the whole frame into slower float64 math
+    wx = (mx - x0.astype(np.float32))[..., None]
+    wy = (my - y0.astype(np.float32))[..., None]
     idx = y0 * W + x0
     if arr.ndim == 2:
         f = arr.reshape(-1)
@@ -170,6 +171,69 @@ def _sample_bilinear(arr: np.ndarray, my: np.ndarray, mx: np.ndarray) -> np.ndar
     d = f.take(idx + W + 1, axis=0)
     bot = c + (d - c) * wx
     return top + (bot - top) * wy
+
+
+_PLAN_CACHE = {}
+
+
+def _bilinear_plan(H: int, W: int, my: np.ndarray, mx: np.ndarray):
+    """Flat index and weights for _sample_bilinear, kept so a map that is the same every frame
+    is worked out once."""
+    mx = np.clip(np.asarray(mx, dtype=np.float32), 0.0, W - 1.001)
+    my = np.clip(np.asarray(my, dtype=np.float32), 0.0, H - 1.001)
+    mx, my = np.broadcast_arrays(mx, my)
+    x0 = mx.astype(np.int32)
+    y0 = my.astype(np.int32)
+    wx = (mx - x0.astype(np.float32))[..., None]
+    wy = (my - y0.astype(np.float32))[..., None]
+    idx = y0 * W + x0
+    return idx, wx, wy
+
+
+def _quad(arr: np.ndarray) -> np.ndarray:
+    """Each pixel with its right, lower and lower-right neighbours side by side, so one gather per
+    sample fetches all four (about 2.5x faster than four separate gathers when many samples share a frame)."""
+    H, W, C = arr.shape
+    p = np.pad(arr, ((0, 1), (0, 1), (0, 0)), mode="edge")
+    q = np.empty((H, W, 4, C), dtype=np.float32)
+    q[:, :, 0] = p[:H, :W]
+    q[:, :, 1] = p[:H, 1:W + 1]
+    q[:, :, 2] = p[1:H + 1, :W]
+    q[:, :, 3] = p[1:H + 1, 1:W + 1]
+    return q.reshape(H * W, 4 * C)
+
+
+def _quad_plan(H: int, W: int, my: np.ndarray, mx: np.ndarray):
+    """A bilinear sample as one flat index and four corner weights per pixel."""
+    idx, wx, wy = _bilinear_plan(H, W, my, mx)
+    wx = wx[..., 0].reshape(-1)
+    wy = wy[..., 0].reshape(-1)
+    w4 = np.empty((wx.size, 4), dtype=np.float32)
+    w4[:, 0] = (1.0 - wx) * (1.0 - wy)
+    w4[:, 1] = wx * (1.0 - wy)
+    w4[:, 2] = (1.0 - wx) * wy
+    w4[:, 3] = wx * wy
+    return idx.reshape(-1), w4
+
+
+def _add_quad(acc: np.ndarray, q: np.ndarray, plan) -> None:
+    """acc += the bilinear sample of the frame q was made from."""
+    idx, w4 = plan
+    C = acc.shape[-1]
+    g = q.take(idx, axis=0).reshape(idx.size, 4, C)
+    a2 = acc.reshape(-1, C)
+    a2 += np.einsum("nkc,nk->nc", g, w4)
+
+
+def _cached_plans(key, build):
+    """Maps for one effect setting; only the newest few settings are kept (they cost RAM)."""
+    v = _PLAN_CACHE.get(key)
+    if v is None:
+        v = build()
+        if len(_PLAN_CACHE) >= 3:
+            _PLAN_CACHE.pop(next(iter(_PLAN_CACHE)))
+        _PLAN_CACHE[key] = v
+    return v
 
 
 def _take_shift(arr: np.ndarray, n: int, axis: int) -> np.ndarray:
@@ -225,8 +289,16 @@ def _shift_clamp_y(ch: np.ndarray, dy: float) -> np.ndarray:
     return ch[idx, :]
 
 
+_LUMA_W = np.array([0.114, 0.587, 0.299], dtype=np.float32)
+
+
 def _luma(arr: np.ndarray) -> np.ndarray:
     # BGR -> Rec.601 luma
+    if arr.dtype == np.float32 and arr.ndim == 3 and arr.shape[2] == 3:
+        out = arr[..., 2] * np.float32(0.299)
+        out += arr[..., 1] * np.float32(0.587)
+        out += arr[..., 0] * np.float32(0.114)
+        return out
     return arr[..., 2] * 0.299 + arr[..., 1] * 0.587 + arr[..., 0] * 0.114
 
 
@@ -253,10 +325,30 @@ def _mix(orig: np.ndarray, mod: np.ndarray, k: float) -> np.ndarray:
         return orig
     if k >= 0.9999:
         return mod
-    return orig * (1.0 - k) + mod * k
+    # orig + (mod - orig) * k: one new array instead of three
+    out = np.subtract(mod, orig, dtype=np.float32)
+    out *= np.float32(k)
+    out += orig
+    return out
+
+
+_VIG_CACHE = {}
 
 
 def _vignette_factor(H: int, W: int, radius: float = 0.5, feather: float = 0.6, roundness: float = 0.65) -> np.ndarray:
+    """The same mask every frame for the same size and settings, so it is worked out once."""
+    key = (H, W, float(radius), float(feather), float(roundness))
+    v = _VIG_CACHE.get(key)
+    if v is None:
+        v = _vignette_calc(H, W, radius, feather, roundness)
+        v.flags.writeable = False
+        if len(_VIG_CACHE) > 48:
+            _VIG_CACHE.clear()
+        _VIG_CACHE[key] = v
+    return v
+
+
+def _vignette_calc(H: int, W: int, radius: float, feather: float, roundness: float) -> np.ndarray:
     nx, ny, _, _, _, _, _ = _grid(H, W)
     # Roundness 0 = rectangular, 1 = circular/elliptical
     p_exp = 2.0 + (1.0 - max(0.0, min(1.0, roundness))) * 4.0
@@ -1067,14 +1159,24 @@ def op_zoom_blur(arr, k, p, t, lt, sid):
     max_str = 0.28 * amt
     if max_str <= 0.002:
         return arr
+
+    def build():
+        plans = []
+        for i in range(taps):
+            frac = i / max(1, taps - 1)
+            s = 1.0 - max_str * frac
+            mx = ((cx_n + (nx - cx_n) * s) * 0.5 + 0.5) * (W - 1)
+            my = ((cy_n + (ny - cy_n) * s) * 0.5 + 0.5) * (H - 1)
+            plans.append(_quad_plan(H, W, my, mx))
+        return plans
+
+    plans = _cached_plans(("zoom", H, W, round(max_str, 5), round(cx_n, 5), round(cy_n, 5), taps), build)
+    q = _quad(arr)
     acc = np.zeros_like(arr)
-    for i in range(taps):
-        frac = i / max(1, taps - 1)
-        s = 1.0 - max_str * frac
-        mx = ((cx_n + (nx - cx_n) * s) * 0.5 + 0.5) * (W - 1)
-        my = ((cy_n + (ny - cy_n) * s) * 0.5 + 0.5) * (H - 1)
-        acc += _sample_bilinear(arr, my, mx)
-    return _mix(arr, acc / float(taps), k)
+    for pl in plans:
+        _add_quad(acc, q, pl)
+    acc *= np.float32(1.0 / taps)
+    return _mix(arr, acc, k)
 
 
 def op_motion_blur(arr, k, p, t, lt, sid):
@@ -1087,14 +1189,15 @@ def op_motion_blur(arr, k, p, t, lt, sid):
     span = min(W, H) * 0.08 * amt
     if span < 0.7:
         return arr
-    _, _, xs, ys, _, _, _ = _grid(H, W)
     acc = np.zeros_like(arr)
     for i in range(taps):
         u = (i / max(1, taps - 1)) - 0.5
         dx = u * span if dmode == "Horizontal" else 0.0
         dy = u * span if dmode == "Vertical" else 0.0
-        acc += _sample_bilinear(arr, ys + dy, xs + dx)
-    return _mix(arr, acc / float(taps), k)
+        # a whole-frame shift: slices, the same pixels as a full bilinear sample
+        acc += _shift_bilinear(arr, dy, dx)
+    acc *= np.float32(1.0 / taps)
+    return _mix(arr, acc, k)
 
 
 def op_video_blur(arr, k, p, t, lt, sid):
@@ -1138,9 +1241,19 @@ def op_radial_blur(arr, k, p, t, lt, sid):
     cx_n = p["center_x"] * 2.0 - 1.0
     cy_n = p["center_y"] * 2.0 - 1.0
     zoomed = op_zoom_blur(arr, k, {"amount": p["amount"], "center_x": p["center_x"], "center_y": p["center_y"], "quality": "Medium"}, t, lt, sid)
-    dist = np.sqrt(np.square(nx - cx_n) + np.square(ny - cy_n))
-    w = np.clip((dist - clear_r * 0.7) / 0.55, 0.0, 1.0)[..., None]
-    return arr * (1.0 - w) + zoomed * w
+    key = ("radial_mask", H, W, round(cx_n, 5), round(cy_n, 5), round(float(clear_r), 5))
+    w = _VIG_CACHE.get(key)
+    if w is None:
+        dist = np.sqrt(np.square(nx - cx_n) + np.square(ny - cy_n))
+        w = np.clip((dist - clear_r * 0.7) / 0.55, 0.0, 1.0)[..., None].astype(np.float32)
+        if len(_VIG_CACHE) > 48:
+            _VIG_CACHE.clear()
+        _VIG_CACHE[key] = w
+    # arr * (1 - w) + zoomed * w, with one new array
+    out = zoomed - arr
+    out *= w
+    out += arr
+    return out
 
 
 def op_directional_blur(arr, k, p, t, lt, sid):
@@ -1151,13 +1264,13 @@ def op_directional_blur(arr, k, p, t, lt, sid):
     span = min(W, H) * 0.09 * amt
     if span < 0.7:
         return arr
-    _, _, xs, ys, _, _, _ = _grid(H, W)
     ux, uy = math.cos(ang) * span, math.sin(ang) * span
     acc = np.zeros_like(arr)
     for i in range(taps):
         u = (i / max(1, taps - 1)) - 0.5
-        acc += _sample_bilinear(arr, ys + u * uy, xs + u * ux)
-    return _mix(arr, acc / float(taps), k)
+        acc += _shift_bilinear(arr, u * uy, u * ux)
+    acc *= np.float32(1.0 / taps)
+    return _mix(arr, acc, k)
 
 
 def op_dreamy_blur(arr, k, p, t, lt, sid):
@@ -1207,16 +1320,26 @@ def op_spin_blur(arr, k, p, t, lt, sid):
         return arr
     rx = (nx - cx_n) * (W / float(max(1, min(W, H))))
     ry = (ny - cy_n) * (H / float(max(1, min(W, H))))
+
+    def build():
+        plans = []
+        for i in range(taps):
+            a = ((i / max(1, taps - 1)) - 0.5) * 2.0 * max_ang
+            ca, sa = math.cos(a), math.sin(a)
+            px = cx_n + (rx * ca - ry * sa) * (min(W, H) / float(max(1, W)))
+            py = cy_n + (rx * sa + ry * ca) * (min(W, H) / float(max(1, H)))
+            mx = (px * 0.5 + 0.5) * (W - 1)
+            my = (py * 0.5 + 0.5) * (H - 1)
+            plans.append(_quad_plan(H, W, my, mx))
+        return plans
+
+    plans = _cached_plans(("spin", H, W, round(max_ang, 5), round(cx_n, 5), round(cy_n, 5), taps), build)
+    q = _quad(arr)
     acc = np.zeros_like(arr)
-    for i in range(taps):
-        a = ((i / max(1, taps - 1)) - 0.5) * 2.0 * max_ang
-        ca, sa = math.cos(a), math.sin(a)
-        px = cx_n + (rx * ca - ry * sa) * (min(W, H) / float(max(1, W)))
-        py = cy_n + (rx * sa + ry * ca) * (min(W, H) / float(max(1, H)))
-        mx = (px * 0.5 + 0.5) * (W - 1)
-        my = (py * 0.5 + 0.5) * (H - 1)
-        acc += _sample_bilinear(arr, my, mx)
-    return _mix(arr, acc / float(taps), k)
+    for pl in plans:
+        _add_quad(acc, q, pl)
+    acc *= np.float32(1.0 / taps)
+    return _mix(arr, acc, k)
 
 
 # ===================================================================== F. FILM & CAMERA
@@ -1232,7 +1355,38 @@ def _overscan_translate(arr, dx: float, dy: float, zoom: float = 1.0, angle_rad:
         rx, ry = rx * ca - ry * sa, rx * sa + ry * ca
     mx = (rx * 0.5 + 0.5) * (W - 1) - dx
     my = (ry * 0.5 + 0.5) * (H - 1) - dy
+    if mx.shape == (1, W) and my.shape == (H, 1):
+        # no turn: x depends on the column only and y on the row only
+        return _sample_separable(arr, my[:, 0], mx[0])
     return _sample_bilinear(arr, my, mx)
+
+
+def _sample_separable(arr: np.ndarray, my: np.ndarray, mx: np.ndarray) -> np.ndarray:
+    """_sample_bilinear for a map whose x depends only on the column and y only on the row:
+    the same lerps, one axis at a time, with two cheap gathers instead of four big ones."""
+    H, W = arr.shape[:2]
+    mx = np.clip(np.asarray(mx, dtype=np.float32), 0.0, W - 1.001)
+    my = np.clip(np.asarray(my, dtype=np.float32), 0.0, H - 1.001)
+    x0 = mx.astype(np.intp)
+    y0 = my.astype(np.intp)
+    wx = (mx - x0.astype(np.float32))[None, :, None]
+    wy = (my - y0.astype(np.float32))[:, None, None]
+    a = arr.take(y0, axis=0)
+    c = arr.take(y0 + 1, axis=0)
+    top = a.take(x0 + 1, axis=1)
+    a = a.take(x0, axis=1)
+    top -= a
+    top *= wx
+    top += a
+    bot = c.take(x0 + 1, axis=1)
+    c = c.take(x0, axis=1)
+    bot -= c
+    bot *= wx
+    bot += c
+    bot -= top
+    bot *= wy
+    bot += top
+    return bot
 
 
 def op_shake(arr, k, p, t, lt, sid):
