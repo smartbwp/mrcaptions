@@ -20,9 +20,9 @@ import traceback
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QAction, QActionGroup, QColor, QIcon, QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QShortcut
-from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog,
-                               QFormLayout, QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget, QMenu,
-                               QPushButton, QSizePolicy, QSlider, QStackedWidget, QTableWidget, QTableWidgetItem,
+from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog,
+                               QFormLayout, QGridLayout, QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget, QMenu,
+                               QPushButton, QSlider, QStackedWidget, QTableWidget, QTableWidgetItem,
                                QToolButton, QVBoxLayout, QWidget)
 
 from . import design_system as DS
@@ -476,19 +476,22 @@ def _kf_add(w):
     from . import motion as M
     c, lt = _key_clip(w)
     kind, _i, _c = _sel(w)
-    if c is None or kind != "a" or not c.get("vt"):
-        w.status.setText("Select a clip on a video layer to add a keyframe")
+    main = kind == "v" and c is not None and c is _main_clip(w)
+    if c is None or not (main or (kind == "a" and c.get("vt"))):
+        w.status.setText("Select a video clip to add a keyframe")
         return
     lt = max(0.0, min(Q.dur(c), lt))
     w.push_undo()
     n = 0
-    for k in _kf_props(c):
+    for k in (_MAIN_PROPS if main else _kf_props(c)):
         if not M.has_key(c, k, lt):
             M.toggle_key(c, k, lt)
             n += 1
     if hasattr(w, "_mo_refresh"):
         w._mo_refresh()
         w._mo_sync()
+    if main:
+        w._on_tick(w._t)
     w.status.setText("✔ Keyframe added" if n else "A keyframe is already here")
 
 
@@ -1039,7 +1042,7 @@ def easy_clip_pages(w):
             form = it.layout()
     if form is None:
         return
-    rows = {id(f): (lbl, f) for lbl, f in _take_rows(form, [w.c_speed, w.c_ramp, w.c_mask, w.c_zoom, w.c_trans])}
+    _take_rows(form, [w.c_speed, w.c_ramp, w.c_mask, w.c_zoom, w.c_trans])
     # the volume / fade rows are layouts (h(...)) in the form: take them by row
     vol_row = fade_row = None
     for r in range(form.rowCount() - 1, -1, -1):
@@ -1100,9 +1103,27 @@ def easy_clip_pages(w):
         return holder
 
     # Video: mask, picture zoom, transition, transform (layers), background removal
-    pages["video"].addWidget(_card("Basic", _form(("Mask", w.c_mask), ("Zoom", w.c_zoom), ("Transition", w.c_trans))))
     if mo_box is not None:
-        pages["video"].addWidget(mo_box)
+        pages["video"].addWidget(mo_box)  # position, scale, rotation first, like other editors
+    pages["video"].addWidget(_card("Basic", _form(("Mask", w.c_mask), ("Zoom", w.c_zoom), ("Transition", w.c_trans))))
+    tools = QWidget()
+    tg = QGridLayout(tools)
+    tg.setContentsMargins(0, 0, 0, 0)
+    tg.setSpacing(6)
+    for n, (lbl, fn, tip) in enumerate((
+            ("Crop", w.crop_clip, "Crop the picture  (Ctrl+Shift+C)"),
+            ("Mirror", w.mirror_clip, "Flip left-right  (Ctrl+Shift+F)"),
+            ("Rotate 90°", w.rotate_clip, "Turn the picture a quarter"),
+            ("Freeze", w.freeze_frame, "A still of the frame at the playhead"),
+            ("Reverse", w.reverse_clip, "Play the clip backward"),
+            ("Auto adjust", w.auto_adjust, "Brightness, contrast and colour from the picture"),
+            ("Enhance", w.enhance_visual, "Cleaner, crisper picture (press again: off)"),
+            ("Auto reframe", w.auto_reframe, "Follow the person into another shape (16:9 to 9:16)"))):
+        b = QPushButton(lbl)
+        b.setToolTip(tip)
+        b.clicked.connect(lambda _=False, f=fn: _guard(w, lambda _w: f()))
+        tg.addWidget(b, n // 2, n % 2)
+    pages["video"].addWidget(_card("Quick tools", tools))
     if bgrm_box is not None:
         pages["video"].addWidget(bgrm_box)
     pages["video"].addStretch(1)
@@ -1123,6 +1144,10 @@ def easy_clip_pages(w):
     pages["audio"].addWidget(_card("Basic", _form(("Volume", mk_widget(vol_row)), ("Fade in / out", mk_widget(fade_row))),
                                    reset=reset_audio))
     pages["audio"].addWidget(w.c_clean)
+    ext = QPushButton("Extract audio to its own clip  (Ctrl+Shift+S)")
+    ext.clicked.connect(lambda: _guard(w, _extract_restore))
+    pages["audio"].addWidget(ext)
+    w._easy_extract_btn = ext
     if voice_box is not None:
         pages["audio"].addWidget(voice_box)
     pages["audio"].addWidget(w.c_music)
@@ -1161,6 +1186,11 @@ def easy_clip_pages(w):
         old_sync()
         _pages_for_clip(w)
         spd.sync()
+        c = w._sel_clip()
+        kind = w.csel[0]
+        ext.setVisible(kind == "v" and c is not None and bool((c.get("info") or {}).get("has_audio")))
+        ext.setText("Put the audio back on the clip  (Ctrl+Shift+S)" if c is not None and c.get("detached")
+                    else "Extract audio to its own clip  (Ctrl+Shift+S)")
     w._clip_tab_sync = clip_tab_sync
     old_focus = w._focus_clip_prop
 
@@ -1217,6 +1247,283 @@ def _open_clip_page(w, key, curve=False):
         w._easy_clip_stack.setCurrentIndex(keys.index(key))
     if key == "speed" and hasattr(w, "_easy_speed"):
         w._easy_speed.show_curve(curve)
+
+
+# ====================================================================================== main-track transform
+_MAIN_PROPS = ("x", "y", "s", "r")
+
+
+def _main_clip(w):
+    kind, i = w.csel
+    if kind == "v" and 0 <= i < len(w.clips) and not Q.is_blank(w.clips[i]):
+        c = w.clips[i]
+        info = c.get("info") or {}
+        if info.get("has_video") or info.get("image"):
+            return c
+    return None
+
+
+def easy_main_transform(w):
+    """Details > Clip > Video > Transform for main-track clips too (position, scale, rotation with keyframes),
+    not only for layer clips. The player and the export already move main-track clips (motion.main_state /
+    main_filters); this only lets people set it. Opacity, flips and in / out animations stay layer-only: the
+    main track has nothing under it to show through."""
+    if not hasattr(w, "mo") or not hasattr(w, "_mo_clip"):
+        return
+    old_clip, old_lt, old_refresh, old_sync = w._mo_clip, w._mo_lt, w._mo_refresh, w._mo_sync
+
+    def mo_clip():
+        return old_clip() or _main_clip(w)
+
+    def mo_lt(a):
+        if a is _main_clip(w):
+            return max(0.0, min(Q.dur(a), w._t - w.clip_start(a)))
+        return old_lt(a)
+
+    def mo_refresh():
+        old_refresh()
+        if _main_clip(w) is not None and w._mo_clip() is _main_clip(w):
+            w._on_tick(w._t)
+
+    def mo_jump(d):
+        from . import motion as M
+        a = w._mo_clip()
+        if a is None:
+            return
+        lt = w._mo_lt(a)
+        s0 = w._t - lt
+        ts = M.key_times(a)
+        nxt = [t for t in ts if t > lt + 0.02] if d > 0 else [t for t in ts if t < lt - 0.02]
+        if nxt:
+            w.seek(s0 + (nxt[0] if d > 0 else nxt[-1]))
+
+    def mo_reset():
+        a = w._mo_clip()
+        if a is None:
+            return
+        if a is _main_clip(w):
+            w.push_undo()
+            tf = a.get("tf") or {}
+            for k in _MAIN_PROPS:
+                tf.pop(k, None)
+            if not tf:
+                a.pop("tf", None)
+            kf = a.get("kf") or {}
+            for k in _MAIN_PROPS:
+                kf.pop(k, None)  # volume keyframes stay
+            if not kf:
+                a.pop("kf", None)
+            w._mo_refresh()
+            w._mo_sync()
+        else:
+            w.__class__._mo_reset(w)
+
+    def mo_sync():
+        old_sync()
+        main = _main_clip(w) is not None and w._mo_clip() is _main_clip(w)
+        lay_ok = not main
+        if hasattr(w, "an_box"):
+            w.an_box.setVisible(old_clip() is not None)
+        row = w.mo.get("o")
+        if row is not None:
+            for x in row[:3]:
+                x.setVisible(lay_ok)
+            lab = getattr(w, "_easy_op_lbl", None)
+            if lab is not None:
+                lab.setVisible(lay_ok)
+        for b in (getattr(w, "mo_fh", None), getattr(w, "mo_fv", None)):
+            if b is not None:
+                b.setVisible(lay_ok)
+
+    w._mo_clip, w._mo_lt, w._mo_refresh, w._mo_jump, w._mo_sync = mo_clip, mo_lt, mo_refresh, mo_jump, mo_sync
+    w._mo_reset = mo_reset
+    # the Reset button was connected to the class method: send it to the new one
+    from .i18n import tr
+    for b in w.mo_box.findChildren(QPushButton):
+        if b.text() == tr("reset_short"):
+            try:
+                b.clicked.disconnect()
+            except (RuntimeError, TypeError):
+                pass
+            b.clicked.connect(lambda _=False: mo_reset())
+    # the opacity row's label, to hide it with the row
+    sl = w.mo["o"][0]
+    g = sl.parentWidget().layout() if sl.parentWidget() else None
+    from PySide6.QtWidgets import QGridLayout as _G
+    for lay in w.mo_box.findChildren(_G):
+        idx = lay.indexOf(sl)
+        if idx >= 0:
+            r, _c, _rs, _cs = lay.getItemPosition(idx)
+            it = lay.itemAtPosition(r, 0)
+            if it is not None and it.widget() is not None:
+                w._easy_op_lbl = it.widget()
+    _ = g
+
+
+# ====================================================================================== video cover
+def cover_path(w):
+    p = (getattr(w, "ov", None) or {}).get("cover")
+    import os
+    return p if p and os.path.isfile(p) else None
+
+
+def _cover_set(w, path):
+    w.push_undo()
+    w.ov["cover"] = path
+    w.autosave()
+    _cover_look(w)
+
+
+def cover_from_frame(w):
+    """The picture in the player now (with its captions and texts) becomes the cover."""
+    import os
+    import time as _t
+    img = w.view.grab_composite_frame()
+    if img.isNull():
+        w.status.setText("Open a video first")
+        return
+    d = w._proj_dir("cover")
+    p = os.path.join(d, "cover_%d.jpg" % int(_t.time()))
+    img.save(p, "JPG", 92)
+    _cover_set(w, p)
+    w.status.setText("✔ Cover set from the frame at the playhead")
+
+
+def cover_from_file(w):
+    import os
+    import shutil
+    p, _ = QFileDialog.getOpenFileName(w, "Cover picture", w.settings.get("last_dir", ""),
+                                       "Pictures (*.jpg *.jpeg *.png *.webp)")
+    if not p:
+        return
+    d = w._proj_dir("cover")
+    dst = os.path.join(d, "cover_pick" + os.path.splitext(p)[1].lower())
+    try:
+        shutil.copyfile(p, dst)
+    except OSError:
+        dst = p
+    _cover_set(w, dst)
+    w.status.setText("✔ Cover picture set")
+
+
+def cover_clear(w):
+    if (w.ov or {}).get("cover"):
+        w.push_undo()
+        w.ov.pop("cover", None)
+        w.autosave()
+    _cover_look(w)
+
+
+def _cover_look(w):
+    lbl = getattr(w, "_easy_cover_lbl", None)
+    if lbl is None:
+        return
+    p = cover_path(w)
+    if p:
+        pm = QPixmap(p)
+        lbl.setPixmap(pm.scaled(176, 99, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        lbl.setToolTip(p)
+    else:
+        lbl.setPixmap(QPixmap())
+        lbl.setText("No cover yet")
+    w._easy_cover_rm.setEnabled(bool(p))
+
+
+def embed_cover(mp4, img, ffmpeg_path, nowin=0):
+    """The cover goes into the MP4 as its thumbnail (players and Explorer show it) and next to it as
+    <name>_cover.jpg (for YouTube). The video and sound are copied, not encoded again. Returns True when the
+    thumbnail went in."""
+    import os
+    import subprocess
+    base = os.path.splitext(mp4)[0]
+    jpg = base + "_cover.jpg"
+    try:
+        subprocess.run([ffmpeg_path, "-nostdin", "-y", "-v", "error", "-i", img, "-frames:v", "1",
+                        "-vf", "scale='min(1920,iw)':-2", "-q:v", "2", jpg], capture_output=True, timeout=60,
+                       creationflags=nowin)
+    except Exception:
+        pass
+    if not os.path.isfile(jpg):
+        return False
+    tmp = base + ".cover_tmp.mp4"
+    try:
+        r = subprocess.run([ffmpeg_path, "-nostdin", "-y", "-v", "error", "-i", mp4, "-i", jpg, "-map", "0",
+                            "-map", "1", "-c", "copy", "-disposition:v:1", "attached_pic", "-movflags", "+faststart",
+                            tmp], capture_output=True, timeout=600, creationflags=nowin)
+        if r.returncode == 0 and os.path.isfile(tmp) and os.path.getsize(tmp) >= os.path.getsize(mp4) * 0.9:
+            os.replace(tmp, mp4)
+            return True
+    except Exception:
+        pass
+    try:
+        if os.path.isfile(tmp):
+            os.remove(tmp)
+    except OSError:
+        pass
+    return False
+
+
+def easy_cover(w):
+    """A Cover card on the Project page (shown when nothing is selected), like the cover button other editors put
+    in front of the main track; and the export puts the cover into the video."""
+    page = getattr(w, "_proj_det_w", None)
+    if page is None:
+        return
+    head = next((l for l in page.findChildren(QLabel) if l.text() == "PROJECT SETTINGS"), None)
+    lay = head.parentWidget().layout() if head is not None else None
+    if lay is None:
+        return
+    lbl = QLabel("No cover yet")
+    lbl.setFixedSize(176, 99)
+    lbl.setAlignment(Qt.AlignCenter)
+    lbl.setStyleSheet("background:#11151A;border:1px solid %s;border-radius:6px;color:%s;" % (DS.BORDER, DS.TEXT_SECONDARY))
+    w._easy_cover_lbl = lbl
+    b1 = QPushButton("Frame at playhead")
+    b1.clicked.connect(lambda: _guard(w, cover_from_frame))
+    b2 = QPushButton("Picture...")
+    b2.clicked.connect(lambda: _guard(w, cover_from_file))
+    rm = QPushButton("Remove")
+    rm.clicked.connect(lambda: _guard(w, cover_clear))
+    w._easy_cover_rm = rm
+    note = QLabel("The export puts the cover into the video as its thumbnail and saves it next to the video as "
+                  "a JPG.")
+    note.setObjectName("hint")
+    note.setWordWrap(True)
+    card = _card("Cover", _hrow(lbl, None), _hrow(b1, b2, rm), note)
+    k = lay.count() - 1 if lay.count() and lay.itemAt(lay.count() - 1).spacerItem() is not None else lay.count()
+    lay.insertWidget(k, card)
+    _cover_look(w)
+    # the export: after a finished MP4, put the cover in
+    from . import ui as U
+    dlg_cls = U.ExportDialog
+    if not getattr(dlg_cls, "_easy_cover_patched", False):
+        orig = dlg_cls._finish
+
+        def _finish(self, files):
+            try:
+                if not self.cancel.is_set():
+                    win = self.win
+                    img = cover_path(win)
+                    mp4 = next((f for f in reversed(files or []) if isinstance(f, str) and f.lower().endswith(".mp4")),
+                               None)
+                    if img and mp4:
+                        from . import media
+                        from .paths import tool
+                        if embed_cover(mp4, img, tool("ffmpeg"), media.NOWIN):
+                            import os
+                            files = list(files) + [os.path.splitext(mp4)[0] + "_cover.jpg"]
+            except Exception:
+                traceback.print_exc()
+            return orig(self, files)
+        dlg_cls._finish = _finish
+        dlg_cls._easy_cover_patched = True
+    old_restore = w.restore_state
+
+    def restore_state(st):
+        r = old_restore(st)
+        _cover_look(w)
+        return r
+    w.restore_state = restore_state
 
 
 # ====================================================================================== settings window
@@ -1439,7 +1746,6 @@ def easy_settings(w):
             m = b.menu()
             a = QAction("Settings...", w)
             a.triggered.connect(lambda _=False: open_settings(w))
-            first = m.actions()[0] if m.actions() else None
             acts = m.actions()
             sep_after = next((x for x in acts if x.isSeparator()), None)
             m.insertAction(sep_after, a) if sep_after is not None else m.addAction(a)
@@ -1449,7 +1755,8 @@ def easy_settings(w):
 # ====================================================================================== apply
 def apply(w):
     """Each part on its own: one failing leaves the others and the window working."""
-    for fn in (easy_toolbar, easy_keys, easy_drop_hint, easy_clip_pages, easy_settings):
+    for fn in (easy_toolbar, easy_keys, easy_drop_hint, easy_main_transform, easy_clip_pages, easy_settings,
+               easy_cover):
         try:
             fn(w)
         except Exception:

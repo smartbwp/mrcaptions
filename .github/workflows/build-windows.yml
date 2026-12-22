@@ -87,7 +87,7 @@ jobs:
           }
           if ($fail) { throw "$fail test file(s) failed" }
 
-      - name: Tests for live audio, None effect and animated templates (Windows)
+      - name: Tests for live audio, None effect, animated templates and easy editing (Windows)
         id: tests2
         continue-on-error: true
         shell: pwsh
@@ -100,7 +100,7 @@ jobs:
           bin\ffmpeg.exe -nostdin -y -v error -f lavfi -i "testsrc2=s=1280x720:d=8:r=30" -f lavfi -i "sine=f=200:d=8" -shortest -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac "$m\main.mp4"
           Copy-Item "$m\main.mp4" "$m\base.mp4"
           $fail = 0
-          foreach ($t in @(@("anim_templates_test", "$m\sheet"), @("anim_templates_ui_test", $m), @("fx_none_test", $m))) {
+          foreach ($t in @(@("anim_templates_test", "$m\sheet"), @("anim_templates_ui_test", $m), @("fx_none_test", $m), @("easy_editing_test", $m))) {
             $n = $t[0]
             Write-Host "===== $n"
             $p = Start-Process .venv\Scripts\python.exe -ArgumentList "tests\$n.py", "`"$($t[1])`"" -NoNewWindow -PassThru `

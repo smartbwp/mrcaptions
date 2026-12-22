@@ -9242,6 +9242,9 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
             if k == "v" and x["info"].get("has_video"):
                 add("❄  " + tr("freeze"), at_t(self.freeze_frame))
                 add("⟲  " + tr("reverse"), self.reverse_clip)
+                add("⛶  Crop...\tCtrl+Shift+C", self.crop_clip)
+                add("⇋  Mirror\tCtrl+Shift+F", self.mirror_clip)
+                add("↻  Rotate 90°", self.rotate_clip)
             add(("👁  " + tr("activate_clip")) if x.get("off") else ("🚫  " + tr("deactivate_clip")) + "\tV",
                 lambda: self.toggle_clip_off(k, j))
             add("⇄  " + tr("replace_clip") + "...", lambda: self.replace_clip(k, j))
@@ -9318,8 +9321,11 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
             c = self.clips[i]
             clip_common("v", i)
             add("✂  " + tr("split_here"), at_t(self.split_clip))
-            add("🔊  " + tr("detach_audio"), lambda: self.detach_audio(i),
+            add("🔊  " + tr("detach_audio") + "\tCtrl+Shift+S", lambda: self.detach_audio(i),
                 c["info"].get("has_audio") and c["info"].get("has_video") and not c.get("detached"))
+            if c.get("detached"):
+                from . import ui_easy as _E
+                add("🔊  Put the audio back\tCtrl+Shift+S", lambda: _E._extract_restore(self))
             add(("🔈  " + tr("unmute")) if c["vol"] == 0 else ("🔇  " + tr("mute_clip")), self.toggle_mute,
                 not c.get("detached"))
             add("🎚  " + tr("volume") + "...", lambda: self.volume_dialog(), not c.get("detached"))

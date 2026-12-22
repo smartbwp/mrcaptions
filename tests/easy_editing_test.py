@@ -199,6 +199,26 @@ def fake(self=None):
         check("undo brings the speed back", abs(Q.speed(w.clips[0]) - 1.0) < 1e-3, Q.speed(w.clips[0]))
         key("Shift+B")
         check("Shift+B opens the curve presets", w._easy_speed.stack.currentIndex() == 1)
+        # main-track clip: position / scale / rotation in Details > Video
+        w.csel = w.tl.csel = ("v", 0)
+        w._clip_selected("v", 0)
+        w.seek(1.0)
+        pump()
+        check("Transform shows for a main-track clip (opacity row hidden)", w.mo_box.isVisibleTo(w.mo_box.parentWidget())
+              and not w.mo["o"][0].isVisibleTo(w.mo_box), (w._mo_clip() is w.clips[0]))
+        w._mo_set("s", 1.5)
+        w._mo_set("x", 0.2)
+        c0 = w.clips[0]
+        check("main clip scale and position are kept", abs(MO.tf(c0)["s"] - 1.5) < 1e-6 and abs(MO.tf(c0)["x"] - 0.2) < 1e-6,
+              c0.get("tf"))
+        check("the player shows it", w.view.mtf is not None and abs(w.view.mtf["s"] - 1.5) < 1e-6, w.view.mtf)
+        _args, graph, _n = Q.build_graph(w.clips, [], 1280, 720, 30.0)
+        check("the export moves it too", "perspective=" in str(graph) or "pad=" in str(graph), str(graph)[:300])
+        key("Shift+=")
+        check("Shift+= on a main clip adds position / scale / rotation keyframes",
+              all(MO.has_key(c0, k, 1.0) for k in ("x", "y", "s", "r")), c0.get("kf"))
+        w._mo_reset()
+        check("Reset clears the main clip's transform", not (c0.get("tf") or {}).get("s") and not c0.get("kf"), c0)
         # a layer clip: keyframes and up / down
         w.add_media([MAIN], row="o1", t=0.0)
         pump(5)
@@ -240,6 +260,20 @@ def fake(self=None):
         w.csel = w.tl.csel = ("", -1)
         key("Shift+X")
         check("Shift+X selects the main clip under the playhead", w.csel == ("v", 0), w.csel)
+        # ---------------------------------------------------------------- cover
+        w._det_stack.setCurrentIndex(0)
+        E.cover_from_frame(w)
+        cp = E.cover_path(w)
+        check("Cover: the frame at the playhead is saved as the cover", cp is not None and os.path.getsize(cp) > 1000, cp)
+        out = os.path.join(WORK, "export.mp4")
+        shutil.copyfile(MAIN, out)
+        put = E.embed_cover(out, cp, ffmpeg())
+        pr = subprocess.run([ffmpeg(), "-nostdin", "-hide_banner", "-i", out], capture_output=True, text=True)
+        check("Cover goes into the exported MP4 as its thumbnail, and a JPG next to it",
+              put and "attached pic" in pr.stderr and os.path.isfile(os.path.join(WORK, "export_cover.jpg")),
+              pr.stderr[-400:])
+        E.cover_clear(w)
+        check("Cover can be removed", E.cover_path(w) is None)
         # ---------------------------------------------------------------- settings window
         dlg = E.SettingsDialog(w)
         names = [dlg.nav.item(k).text() for k in range(dlg.nav.count())]
