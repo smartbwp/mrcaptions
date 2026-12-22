@@ -56,11 +56,26 @@ def _files_in(obj, out, depth=0):
             out[obj] = (st.st_size, int(st.st_mtime))
 
 
+_LABELS = {"id", "root", "uid", "sel", "selected"}   # names the editor gives things, not what they look like
+
+
+def _plain(obj, depth=0):
+    """The project without the editor's own labels: a clip gets a new random id each time a project is opened,
+    and that must not make the same export look like another one."""
+    if depth > 12:
+        return obj
+    if isinstance(obj, dict):
+        return {str(k): _plain(v, depth + 1) for k, v in obj.items() if k not in _LABELS}
+    if isinstance(obj, (list, tuple)):
+        return [_plain(v, depth + 1) for v in obj]
+    return obj
+
+
 def fingerprint(**parts):
     """A short id for "this export": same project, same settings, same media files -> same id."""
     files = {}
     _files_in(parts, files)
-    blob = json.dumps({"parts": parts, "files": sorted(files.items())}, sort_keys=True, default=str,
+    blob = json.dumps({"parts": _plain(parts), "files": sorted(files.items())}, sort_keys=True, default=str,
                       ensure_ascii=True)
     return hashlib.sha1(blob.encode("utf-8")).hexdigest()[:20]
 

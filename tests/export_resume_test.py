@@ -30,12 +30,15 @@ NOWIN = 0x08000000 if os.name == "nt" else 0
 WORK = tempfile.mkdtemp(prefix="mrc_resume_")
 TOTAL, FPS = 40.0, 30
 ok = True
+FAILS = []
 
 
 def check(name, cond, info=""):
     global ok
     print(("OK   " if cond else "FAIL ") + name + (("  " + str(info)) if info != "" else ""), flush=True)
     ok = ok and bool(cond)
+    if not cond:
+        FAILS.append(name)
 
 
 def encode_cmd(job, slow=0):
@@ -126,6 +129,9 @@ shutil.copyfile(REF, media)
 k1 = ER.fingerprint(clips=[{"src": media, "in": 0}], W=1280, quality="high")
 check("same project + settings = same job", k1 == ER.fingerprint(clips=[{"src": media, "in": 0}], W=1280,
                                                                     quality="high"))
+check("new clip ids (project opened again) = same job",
+      ER.fingerprint(clips=[{"src": REF, "id": "a1", "root": "a1"}], W=1280)
+      == ER.fingerprint(clips=[{"src": REF, "id": "z9", "root": "z9"}], W=1280))
 check("other settings = another job", k1 != ER.fingerprint(clips=[{"src": media, "in": 0}], W=1920,
                                                           quality="high"))
 with open(media, "ab") as fh:
@@ -319,5 +325,5 @@ else:
     check("B: with the setting off it exports in one go", not any(m.startswith("Continuing") for m in msgs2))
 
 shutil.rmtree(WORK, ignore_errors=True)
-print("ALL OK" if ok else "SOME FAILED", flush=True)
+print("ALL OK" if ok else "SOME FAILED: " + "; ".join(FAILS), flush=True)
 sys.exit(0 if ok else 1)

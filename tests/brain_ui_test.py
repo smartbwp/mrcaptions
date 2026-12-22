@@ -49,6 +49,7 @@ CAPS = [cap("Assalam o alaikum dosto aaj main aapko bataunga", 0.5),
         cap("Dariya ka pani bohat saaf hai", 9.0), cap("koi darwaze pe hai", 14.0),
         cap("mrcaption se captions banao", 23.0)]
 ok = True
+FAILS = []
 orig = QApplication.exec
 
 
@@ -56,6 +57,8 @@ def check(name, cond, info=""):
     global ok
     print(("OK   " if cond else "FAIL ") + name + (("  " + str(info)) if info and not cond else ""), flush=True)
     ok = ok and bool(cond)
+    if not cond:
+        FAILS.append("%s  %s" % (name, str(info)[:200]))
 
 
 def fake(self=None):
@@ -252,7 +255,7 @@ def fake(self=None):
         finish()
 
     def finish():
-        print("ALL OK" if ok else "SOME FAILED", flush=True)
+        print("ALL OK" if ok else "SOME FAILED:\n  " + "\n  ".join(FAILS), flush=True)
         app.exit(0 if ok else 1)
 
     def watchdog():
@@ -270,6 +273,7 @@ def fake(self=None):
                 import traceback
                 traceback.print_exc()
                 print("FAIL step %s raised" % fn.__name__, flush=True)
+                FAILS.append("step %s raised: %s" % (fn.__name__, traceback.format_exc().strip().splitlines()[-1]))
                 ok = False
                 finish()
         return run
