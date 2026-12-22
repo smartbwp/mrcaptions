@@ -9,6 +9,7 @@ Shared identically by:
 from __future__ import annotations
 
 CATEGORIES = [
+    ("trending", "Trending & Looks"),
     ("retro", "Retro & Vintage"),
     ("noise", "Noise & Texture"),
     ("glitch", "Glitch & Distortion"),
@@ -462,6 +463,64 @@ FX_DEFS = [
         _pct("density", "Heart Count", 0.60),
         _pct("speed", "Float Speed", 0.50),
     ]),
+]
+
+
+# ------------------------------------------------------------------ TRENDING & LOOKS (1.4.6, acs/fx_trend.py)
+FX_DEFS += [
+    _fx("teal_orange", "Teal & Orange", "trending", 3.0, True, "frame", 0.8, [
+        _pct("amount", "Look Strength", 0.70), _pct("contrast", "Contrast", 0.50)]),
+    _fx("golden_hour", "Golden Hour", "trending", 3.0, True, "frame", 0.8, [
+        _pct("warmth", "Warmth", 0.65), _pct("glow", "Highlight Glow", 0.40)]),
+    _fx("cool_night", "Cool Night", "trending", 3.0, True, "frame", 0.8, [
+        _pct("cool", "Blue Tint", 0.65), _pct("darken", "Darken", 0.45)]),
+    _fx("vivid_pop", "Vivid Pop", "trending", 3.0, True, "frame", 0.8, [
+        _pct("saturation", "Colour Boost", 0.55), _pct("contrast", "Contrast", 0.45)]),
+    _fx("matte_fade", "Matte Fade", "trending", 3.0, True, "frame", 0.8, [
+        _pct("fade", "Faded Blacks", 0.60), _pct("desaturate", "Desaturate", 0.40)]),
+    _fx("sepia", "Sepia", "trending", 3.0, True, "frame", 0.8, [
+        _pct("tone", "Sepia Tone", 0.85)]),
+    _fx("noir", "Noir", "trending", 3.0, True, "frame", 0.85, [
+        _pct("contrast", "Contrast", 0.60), _pct("vignette", "Vignette", 0.45)]),
+    _fx("cyber_neon", "Cyber Neon", "trending", 3.0, True, "frame", 0.8, [
+        _pct("amount", "Neon Strength", 0.65)]),
+    _fx("pastel", "Pastel Dream", "trending", 3.0, True, "frame", 0.8, [
+        _pct("soft", "Softness", 0.60), _pct("tint", "Pastel Tint", 0.50)]),
+    _fx("duotone", "Duotone", "trending", 3.0, True, "frame", 0.85, [
+        _color("shadow_color", "Shadow Colour", "#2B1055"), _color("highlight_color", "Highlight Colour", "#FF7EB3")]),
+    _fx("moody_film", "Moody Film", "trending", 3.0, True, "frame", 0.8, [
+        _pct("mood", "Mood", 0.60)]),
+    _fx("bright_airy", "Bright & Airy", "trending", 3.0, True, "frame", 0.8, [
+        _pct("brightness", "Brightness", 0.55), _pct("cool", "Cool Tint", 0.40)]),
+    _fx("pixelate", "Pixelate", "trending", 1.5, True, "frame", 0.9, [
+        _pct("block", "Block Size", 0.40)]),
+    _fx("posterize", "Posterize", "trending", 3.0, True, "frame", 0.8, [
+        _pct("levels", "Fewer Colours", 0.55)]),
+    _fx("sharpen", "Sharpen / Clarity", "trending", 3.0, True, "frame", 0.7, [
+        _pct("amount", "Sharpness", 0.55)]),
+    _fx("sketch", "Pencil Sketch", "trending", 3.0, True, "frame", 0.85, [
+        _pct("detail", "Line Detail", 0.50), _pct("color", "Keep Colour", 0.0)]),
+    _fx("mirror", "Mirror", "trending", 3.0, True, "frame", 1.0, [
+        _choice("direction", "Direction", ["Horizontal", "Vertical"])]),
+    _fx("kaleidoscope", "Kaleidoscope", "trending", 3.0, True, "frame", 1.0, []),
+    _fx("split_screen", "Split Screen", "trending", 3.0, True, "frame", 1.0, [
+        _choice("copies", "Copies", ["3", "2"]), _choice("direction", "Direction", ["Horizontal", "Vertical"])]),
+    _fx("slow_zoom_in", "Slow Zoom In", "trending", 4.0, True, "frame", 0.8, [
+        _pct("zoom", "Zoom Amount", 0.45)]),
+    _fx("slow_zoom_out", "Slow Zoom Out", "trending", 4.0, True, "frame", 0.8, [
+        _pct("zoom", "Zoom Amount", 0.45)]),
+    _fx("flash_in", "Flash In", "trending", 0.5, False, "frame", 0.95, [
+        _pct("falloff", "Fade Smoothness", 0.55), _color("color", "Flash Colour", "#FFFFFF")]),
+    _fx("strobe", "Strobe", "trending", 1.5, True, "frame", 0.8, [
+        _pct("speed", "Speed", 0.45), _pct("brightness", "Brightness", 0.70)]),
+    _fx("beat_pulse", "Beat Pulse", "trending", 4.0, True, "frame", 0.8, [
+        _pct("bpm", "Tempo (60-180 BPM)", 0.50), _pct("zoom", "Zoom Kick", 0.60), _pct("flash", "Light Kick", 0.40)]),
+    _fx("rgb_shake", "RGB Shake", "trending", 1.0, True, "frame", 0.8, [
+        _pct("amount", "Shake Amount", 0.55), _pct("speed", "Speed", 0.50)]),
+    _fx("soft_vignette", "Soft Vignette", "trending", 3.0, True, "frame", 0.8, [
+        _pct("darkness", "Darkness", 0.55), _pct("size", "Size", 0.50)]),
+    _fx("light_sweep", "Light Sweep", "trending", 2.0, True, "frame", 0.8, [
+        _pct("speed", "Speed", 0.45), _pct("brightness", "Brightness", 0.50)]),
 ]
 
 

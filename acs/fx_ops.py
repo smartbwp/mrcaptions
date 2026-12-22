@@ -1591,3 +1591,9 @@ RENDERERS = {
     "bw": op_bw,
     "invert": op_invert,
 }
+
+
+# Trending & Looks (1.4.6): our own colour grades, flashes, zooms and stylised looks
+from .fx_trend import RENDERERS as _TREND  # noqa: E402
+
+RENDERERS.update(_TREND)

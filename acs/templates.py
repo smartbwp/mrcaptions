@@ -30,7 +30,7 @@ import os
 
 from .paths import ROOT
 
-CATEGORIES = ["Mine", "Animated", "Trending", "With Sound", "Cinematic", "Documentary", "Gaming", "Meme",
+CATEGORIES = ["Mine", "Animated", "2026 Trends", "Trending", "With Sound", "Cinematic", "Documentary", "Gaming", "Meme",
               "NEW", "Hits", "Viral", "Podcast", "Classic", "Word", "Glow", "Lyrics", "Basic", "Aesthetic",
               "Monoline", "Urdu/Hindi", "Recently Used"]
 
@@ -433,6 +433,47 @@ T("anim_wave_words", "Wave Words", A + ["Aesthetic", "Lyrics"], font="Lobster", 
   word_loop="wave", hi="#FFD166", ow=0.10, shadow="#000000", sd=0.05, sa=0.7, sample="Ride the wave")
 T("anim_float", "Float", A + ["Aesthetic"], font="Pacifico", bold=False, size=0.07, mode="reveal", word_in="rise",
   word_loop="float", ow=0.08, shadow="#000000", sd=0.05, sa=0.7, anim_out="fade", sample="Floating thoughts")
+
+
+# ---------------- 2026 Trends (the caption looks short videos use most: one key word in colour, words that pop,
+# phrase blocks, coloured bars, clean outlines, typewriter reveals) - our own designs ----------------
+N = ["2026 Trends", "NEW", "Trending"]
+T("tr_yellow_key", "Yellow Keyword", N + ["Word", "Viral"], font="Montserrat", upper=True, size=0.074, mode="word",
+  hi="#FFD60A", ow=0.15, shadow="#000000", sd=0.06, sa=0.8, hi_anim="pop", hi_scale=1.08, sample="This is the KEY")
+T("tr_red_key", "Red Keyword", N + ["Word", "Hits"], font="Poppins", upper=True, size=0.072, mode="word",
+  hi="#FF3B30", ow=0.14, shadow="#000000", sd=0.05, sa=0.8, hi_anim="scale", hi_scale=1.12, sample="Don't MISS this")
+T("tr_orange_bold", "Orange Bold", N + ["Word"], font="Anton", upper=True, size=0.086, mode="word", hi="#FF8A00",
+  ow=0.12, shadow="#000000", sd=0.06, sa=0.85, skew=-0.10, sample="Big bold words")
+T("tr_word_pop_clean", "Clean Word Pop", N + ["Animated", "Basic"], font="Poppins", size=0.068, mode="word",
+  word_in="pop", hi="#FFFFFF", color="#FFFFFF", ow=0.10, shadow="#000000", sd=0.05, sa=0.65,
+  sample="Clean and simple")
+T("tr_bounce_one", "One Word Bounce", N + ["Animated", "Viral"], font="Luckiest Guy", upper=True, size=0.10,
+  mode="single", anim="bounce", color="#FFFFFF", ow=0.16, shadow="#000000", sd=0.07, sa=0.9, pos="middle",
+  sample="Bounce")
+T("tr_phrase_block", "Phrase Block", N + ["Basic", "Podcast"], font="Montserrat", size=0.058, mode="line",
+  box="#000000", ba=0.62, ow=0.0, max_words_line=5, max_lines=1, sample="Three to five words")
+T("tr_solid_block", "Solid Block", N + ["Podcast"], font="Poppins", size=0.06, mode="line", box="#0E0E10", ba=0.95,
+  ow=0.0, hi="#FFD60A", max_words_line=5, max_lines=1, sample="Readable on anything")
+T("tr_yellow_bar", "Yellow Bar", N + ["Word"], font="Montserrat", upper=True, size=0.062, mode="word",
+  color="#111111", hi="#111111", box="#FFD60A", ba=1.0, ow=0.0, max_words_line=4, max_lines=1,
+  sample="Lower third look")
+T("tr_white_bar", "White Bar", N + ["Basic"], font="Poppins", size=0.058, mode="line", color="#111111",
+  box="#FFFFFF", ba=0.95, ow=0.0, max_words_line=5, max_lines=1, sample="Bright white bar")
+T("tr_purple_pill", "Purple Pill", N + ["Word"], font="Poppins", size=0.064, mode="word", hi_anim="glide",
+  hi="#FFFFFF", hi_box="#7B3FF2", ow=0.10, sample="Pill on the word")
+T("tr_thin_outline", "Thin Outline", N + ["Basic", "Cinematic"], font="Noto Sans", size=0.06, mode="line",
+  color="#F5F5F5", ow=0.06, outline="#000000", sample="Light text, thin edge")
+T("tr_double_outline", "Double Outline", N + ["Viral"], font="Bangers", upper=True, size=0.085, mode="word",
+  hi="#7CFF6B", ow=0.18, outline="#000000", glow="#000000", gw=0.30, sample="Thick and punchy")
+T("tr_typewriter", "Typewriter", N + ["Documentary", "Cinematic"], font="Roboto Mono", size=0.056, mode="reveal",
+  word_in="fade", ow=0.06, shadow="#000000", sd=0.04, sa=0.7, sample="One word at a time")
+T("tr_reveal_serif", "Serif Reveal", N + ["Aesthetic", "Documentary"], font="Playfair Display", italic=True,
+  size=0.062, mode="reveal", word_in="rise", ow=0.0, shadow="#000000", sd=0.05, sa=0.8, anim_out="fade",
+  sample="Quiet, elegant reveal")
+T("tr_karaoke_lime", "Lime Karaoke", N + ["Lyrics"], font="Montserrat", upper=True, size=0.068, mode="karaoke",
+  hi="#B6FF3B", ow=0.12, shadow="#000000", sd=0.05, sa=0.7, sample="Sing it line by line")
+T("tr_marker_note", "Marker Note", N + ["Aesthetic", "Meme"], font="Permanent Marker", size=0.07, mode="word",
+  hi="#FF5DA2", ow=0.08, shadow="#000000", sd=0.05, sa=0.6, word_in="pop", sample="Hand-written vibe")
 
 
 def _user_file():

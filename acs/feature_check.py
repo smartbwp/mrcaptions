@@ -45,6 +45,22 @@ def run(holder, log_path, exit_code=None):
             w.fill_grid()
             check("Animated templates shown in the grid", w.grid.count() >= 15, w.grid.count())
             check("hover preview module packed", __import__("acs.tpl_hover") is not None)
+            from .fx_registry import FX_DEFS
+            from . import stickers as STK
+            check("Trending & Looks video effects", sum(d["category"] == "trending" for d in FX_DEFS) >= 20,
+                  sum(d["category"] == "trending" for d in FX_DEFS))
+            check("2026 Trends caption templates", len(templates.in_category("2026 Trends", [], "")) >= 12,
+                  len(templates.in_category("2026 Trends", [], "")))
+            from PySide6.QtCore import QRectF, Qt
+            from PySide6.QtGui import QImage, QPainter
+            im = QImage(120, 120, QImage.Format_ARGB32_Premultiplied)
+            im.fill(Qt.transparent)
+            qp = QPainter(im)
+            STK.draw_sticker(qp, "stk_logo_youtube", QRectF(0, 0, 120, 120))
+            STK.draw_sticker(qp, "stk_icon_heart", QRectF(0, 0, 60, 60))
+            qp.end()
+            white = sum(1 for y in range(30, 90, 3) for x in range(30, 90, 3) if im.pixelColor(x, y).lightness() > 220)
+            check("social logos and icons draw (SVG support packed)", white > 5, white)
             uni = getattr(w, "uni_in", None)
             check("Uniform scale switch in the Style tab", uni is not None)
             if uni is not None:
