@@ -433,6 +433,28 @@ def _prebake_timeline_segments(clips, aclips, W, H, fps, bg, fit, work, cancel, 
     return [Q.make_clip(baked_out, M.probe(baked_out))], [], None
 
 
+def fx_progress_share(fx, total, base):
+    """How much of the progress bar the frame-effects pass gets: in proportion to how much of the video it covers,
+    up to 70% of what is left after the steps before it."""
+    try:
+        from . import fx as FX
+        spans = [(max(0.0, float(e["start"])), min(float(total), float(e["start"]) + float(e["dur"])))
+                 for e in (fx or ()) if e.get("enabled", True) and float(e.get("dur", 0.0)) > 0
+                 and FX.resolve_id(e.get("fx", "")) in FX.OPS.RENDERERS]
+    except Exception:
+        spans = []
+    spans.sort()
+    cov, end = 0.0, 0.0
+    for a, b in spans:
+        a = max(a, end)
+        if b > a:
+            cov += b - a
+            end = b
+    frac = min(1.0, cov / max(0.01, float(total)))
+    left = max(0.0, 0.98 - float(base))
+    return max(0.12, left * 0.70 * frac) if frac > 0 else 0.12
+
+
 def adaptive_export_edit(clips, aclips, caps, st, out, W, H, fps=30.0, bg="#000000", encoder="auto",
                          quality="high", fast=False, on_progress=None, cancel=None, _hw=True,
                          fit="fit", overlays=None, compress=False, fx=None, preset_name="Custom", codec="auto",
@@ -616,8 +638,12 @@ def _adaptive_export_edit_impl(clips, aclips, caps, st, out, W, H, fps=30.0, bg=
         vin = "vout"
     from . import fx as FX
     if fx:
+        # The frame-effects pass is most of an effects export's time (the final encode after it is quick), so it
+        # gets most of the bar: with only 12% the bar sat near 40% for minutes and "Remaining" was far too short.
+        fx_share = fx_progress_share(fx, total, cap_prog_base)
+
         def _fx_op_prog(f, msg=""):
-            prog(cap_prog_base + 0.12 * max(0.0, min(1.0, float(f or 0.0))), msg)
+            prog(cap_prog_base + fx_share * max(0.0, min(1.0, float(f or 0.0))), msg)
         base_args, base_fc, vin, n = FX.apply_export_fx(
             base_args, base_fc, vin, n, fx, W, H, fps, total, work, cancel, prog=_fx_op_prog
         )

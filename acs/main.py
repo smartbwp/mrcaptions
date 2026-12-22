@@ -185,7 +185,9 @@ def _windowed_io():
         sys.stderr = log
     import time
     import traceback
-    log.write("\n=== MrCaptions start %s ===\n" % time.strftime("%Y-%m-%d %H:%M:%S"))
+    from . import __version__
+    from .feature_check import build_id
+    log.write("\n=== MrCaptions %s (build %s) start %s ===\n" % (__version__, build_id(), time.strftime("%Y-%m-%d %H:%M:%S")))
 
     def hook(t, v, tb):
         log.write("ERROR %s\n%s\n" % (time.strftime("%H:%M:%S"), "".join(traceback.format_exception(t, v, tb))))
@@ -489,8 +491,11 @@ def main():
     upd_test = None
     if "--update-restart-selftest" in sys.argv:  # CI: the Update button's last step (see _update_restart_selftest)
         upd_test = sys.argv[sys.argv.index("--update-restart-selftest") + 1]
-    files = [a for a in sys.argv[1:] if not a.startswith("--") and os.path.isfile(a) and a != upd_test]
-    if _hand_to_running(files):  # MrCaptions is already open: that window comes to the front (no 2nd window)
+    feat_log = None
+    if "--features-selftest" in sys.argv:  # CI: the installed app checks its new features (see feature_check)
+        feat_log = sys.argv[sys.argv.index("--features-selftest") + 1]
+    files = [a for a in sys.argv[1:] if not a.startswith("--") and os.path.isfile(a) and a not in (upd_test, feat_log)]
+    if feat_log is None and _hand_to_running(files):  # MrCaptions is already open: that window comes to the front
         return
     _listen(holder)  # before the window: a quick double-click start finds this one at once
     w = build()
@@ -519,6 +524,9 @@ def main():
         QTimer.singleShot(300, open_files)
     if upd_test:
         _update_restart_selftest(holder, upd_test)
+    if feat_log:
+        from . import feature_check
+        feature_check.run(holder, feat_log)
 
     def _cleanup():
         try:

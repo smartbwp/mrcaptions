@@ -77,7 +77,7 @@ jobs:
         run: |
           $env:PATH = "$PWD\bin;$env:PATH"
           $fail = 0
-          foreach ($t in "disk_full_test", "doc_images_test", "voicefx_test", "preview_perf_test", "update_restart_test", "fish_retry_test", "caption_stretch_test", "brain_core_test", "brain_features_test", "brain_ui_test", "ui_simple_test", "export_enter_broll_test", "layout_test", "fx_export_speed_test") {
+          foreach ($t in "disk_full_test", "doc_images_test", "voicefx_test", "preview_perf_test", "update_restart_test", "fish_retry_test", "caption_stretch_test", "brain_core_test", "brain_features_test", "brain_ui_test", "ui_simple_test", "export_enter_broll_test", "layout_test", "fx_export_speed_test", "audio_clip_export_test") {
             Write-Host "===== $t"
             $p = Start-Process .venv\Scripts\python.exe -ArgumentList "tests\$t.py" -NoNewWindow -PassThru `
                    -RedirectStandardOutput "temp\$t.out" -RedirectStandardError "temp\$t.err"
@@ -170,6 +170,9 @@ jobs:
       - name: Build the app (PyInstaller + FFmpeg)
         shell: pwsh
         run: |
+          # which commit this build is: shown on Home and in the log, so an installed copy can be told apart
+          "BUILD = `"$((git rev-parse --short HEAD).Trim()) $(Get-Date -Format yyyy-MM-dd)`"" | Set-Content acs\_build.py -Encoding utf8
+          Get-Content acs\_build.py
           powershell -ExecutionPolicy Bypass -File build.ps1
           if ($LASTEXITCODE) { throw "build failed" }
           Copy-Item models\tiny dist\MrCaptions\models\tiny -Recurse -Force
@@ -206,6 +209,7 @@ jobs:
         shell: pwsh
         run: |
           $v = "${{ steps.ver.outputs.version }}"
+          $env:MRC_NO_TELEMETRY = "1"
           New-Item -ItemType Directory -Force e2e | Out-Null
           # a short clip with real English speech (Windows' own voice) for captions
           Add-Type -AssemblyName System.Speech
@@ -239,9 +243,43 @@ jobs:
             Write-Host ("RESULT {0}: captions+export {1}, window {2}, log errors {3}" -f $name, $ok, $alive, $errs.Count)
             return [bool]($ok -and $alive -and $errs.Count -eq 0)
           }
+          # the installed app checks its new features itself (Animated templates, Uniform scale, build id)
+          function FeatCheck($name, $dir) {
+            Write-Host "===== features: $name"
+            Get-Process MrCaptions -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            Start-Sleep 2
+            $fl = "$PWD\e2e\features_$name.log"
+            Remove-Item $fl -Force -ErrorAction SilentlyContinue
+            $p = Start-Process "$dir\MrCaptions.exe" -ArgumentList "--features-selftest", "`"$fl`"" -PassThru
+            if (-not $p.WaitForExit(240000)) { $p.Kill(); Write-Host "features check TIMEOUT" }
+            if (Test-Path $fl) { Get-Content $fl | Out-Host } else { Write-Host "no features log" }
+            $fok = (Test-Path $fl) -and (Select-String -Path $fl -Pattern "^FEATURES OK" -Quiet)
+            Write-Host ("RESULT features {0}: {1}" -f $name, $fok)
+            return [bool]$fok
+          }
+          function UseOld($dir) {  # run the installed older version once, like a user did: its settings are made
+            $o = Start-Process "$dir\MrCaptions.exe" -PassThru
+            Start-Sleep 35
+            if (-not $o.HasExited) { Stop-Process -Id $o.Id -Force }
+            Start-Sleep 2
+            Write-Host ("old version used: settings {0}" -f (Test-Path "$dir\userdata\settings.json"))
+          }
           # 1. fresh install of the new version
           Install (Get-ChildItem release\MrCaptions-Setup-*.exe)[0].FullName "C:\t\fresh"
           if (-not (Check "fresh" "C:\t\fresh")) { $fail++ }
+          if (-not (FeatCheck "fresh" "C:\t\fresh")) { $fail++ }
+          # 1b. the last release installed and used, then the new Setup installed over it, and then the patch over it
+          Install (Get-ChildItem last\MrCaptions-Setup-*.exe)[0].FullName "C:\t\used"
+          UseOld "C:\t\used"
+          Install (Get-ChildItem release\MrCaptions-Setup-*.exe)[0].FullName "C:\t\used"
+          if (-not (FeatCheck "setup-over-used-old" "C:\t\used")) { $fail++ }
+          if (Test-Path "release\MrCaptions-Patch-$v.zip") {
+            Install (Get-ChildItem last\MrCaptions-Setup-*.exe)[0].FullName "C:\t\usedp"
+            UseOld "C:\t\usedp"
+            Expand-Archive "release\MrCaptions-Patch-$v.zip" e2e\pu -Force
+            robocopy e2e\pu "C:\t\usedp" /E /R:2 /W:1 /NP | Out-Null
+            if (-not (FeatCheck "patch-over-used-old" "C:\t\usedp")) { $fail++ }
+          }
           # 2. the last release, updated the way the Update button does it (patch copied over the app)
           if (Test-Path "release\MrCaptions-Patch-$v.zip") {
             Install (Get-ChildItem last\MrCaptions-Setup-*.exe)[0].FullName "C:\t\upd"

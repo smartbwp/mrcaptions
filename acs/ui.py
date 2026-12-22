@@ -9284,6 +9284,7 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
             add("⛓  " + tr("ungroup") + "\tCtrl+Shift+G", self.ungroup_clips, any(o.get("grp") for _k, o in sel))
             add("📋  " + tr("paste_attrs") + "...\tCtrl+Alt+V", self.paste_attrs,
                 getattr(self, "_attr_clip", None) is not None)
+            add("⤴  Export selected...", self.export_selected, nclips >= 1)
             add("⎘  " + tr("copy") + "\tCtrl+C", self.copy_clip)
             add("⬚  " + tr("select_all") + "\tCtrl+A", self.select_all_tl)
             add("✕  " + tr("deselect") + "\tEsc", self.tl.clear_marks)
@@ -9676,37 +9677,127 @@ class MainWindow(WorkspacesMixin, FxMixin, MotionMixin, VoiceFxMixin, QMainWindo
             subprocess.Popen(["explorer", "/select,", os.path.normpath(path)])
 
     def export_clip(self, kind=None, i=None):
-        """Export selected clip: just this clip's part of its file, as its own video."""
+        """Export only this clip: a sound as MP3 / WAV, a picture as a picture file, a video as MP4, each with its
+        own trim, speed, volume and look (nothing else from the timeline)."""
         kind, i, c = self._pick(kind, i)
         if c is None:
             return
+        self.export_items([(kind, c)])
+
+    def export_selected(self):
+        """Export only the marked clips, at their own times, as one file (sounds only: an audio file)."""
+        self.export_items([(k, o) for k, o in self.tl.selection() if k in ("v", "a")])
+
+    def _item_export_target(self, picked, what):
+        """Ask where to save; returns the path with the right extension, or None."""
+        from . import item_export as IE
+        first = picked[0][1]
+        base = os.path.splitext(os.path.basename(first.get("src") or "MrCaptions"))[0] or "MrCaptions"
+        folder = self.settings.get("export_folder", "")
+        if not folder or not os.path.isdir(folder):
+            folder = os.path.dirname(first.get("src") or "") or os.path.join(os.path.expanduser("~"), "Desktop")
+        tag = "" if len(picked) == 1 else "_selected"
+        if what == "audio":
+            fmt = self.settings.get("export_audio_fmt", "mp3")
+            filters = {"mp3": "MP3 audio (*.mp3)", "wav": "WAV audio (*.wav)", "m4a": "M4A audio (*.m4a)"}
+            order = [fmt] + [f for f in ("mp3", "wav", "m4a") if f != fmt]
+            start = os.path.join(folder, "%s%s_%ds.%s" % (base, tag, int(first.get("in", 0)), fmt))
+            out, flt = QFileDialog.getSaveFileName(self, "Export audio", start, ";;".join(filters[f] for f in order))
+            if not out:
+                return None
+            pick = next((f for f in order if filters[f] == flt), fmt)
+            ext = os.path.splitext(out)[1].lower()
+            return out if ext in IE.AUDIO_EXTS else IE.with_audio_ext(out, pick)
+        if what == "image":
+            se = os.path.splitext(first["src"])[1].lower() or ".png"
+            start = os.path.join(folder, base + "_copy" + se)
+            out, _f = QFileDialog.getSaveFileName(self, "Export picture", start,
+                                                  "Same type (*%s);;PNG (*.png);;JPG (*.jpg)" % se)
+            if not out:
+                return None
+            return out if os.path.splitext(out)[1].lower() in IE.IMAGE_EXTS else out + se
+        start = os.path.join(folder, "%s%s_%ds.mp4" % (base, tag, int(first.get("in", 0))))
+        out, _f = QFileDialog.getSaveFileName(self, tr("export_clip"), start, "MP4 (*.mp4)")
+        if not out:
+            return None
+        return out if out.lower().endswith(".mp4") else out + ".mp4"
+
+    def export_items(self, picked):
+        """Export the picked timeline items only (one clip, or the marked ones), in the background with a progress card."""
+        from . import item_export as IE
         from .paths import tool
-        base = os.path.splitext(os.path.basename(c["src"]))[0]
-        out, _ = QFileDialog.getSaveFileName(self, tr("export_clip"), os.path.join(
-            os.path.dirname(c["src"]), "%s_%ds.mp4" % (base, int(c["in"]))), "MP4 (*.mp4)")
+        picked = [(k, o) for k, o in picked if k in ("v", "a") and not Q.is_blank(o)]
+        what = IE.plan_item_export(picked)
+        if not what:
+            self.status.setText("Pick a video, sound or picture clip to export.")
+            return
+        if getattr(self, "_item_export_cancel", None) is not None:
+            notify(self, "Export clip", "Another clip export is still running.", "info", key="item_export")
+            return
+        out = self._item_export_target(picked, what)
         if not out:
             return
-        if c["info"].get("image"):
-            cmd = [tool("ffmpeg"), "-nostdin", "-y", "-v", "error", "-loop", "1", "-t", "%.3f" % Q.dur(c), "-i", c["src"],
-                   "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p", "-c:v", "libx264", "-r", "30", out]
-        else:
-            cmd = [tool("ffmpeg"), "-nostdin", "-y", "-v", "error", "-ss", "%.3f" % c["in"], "-t",
-                   "%.3f" % (c["out"] - c["in"]), "-i", c["src"]]
-            cmd += (["-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p"]
-                    if c["info"].get("has_video") else ["-vn"])
-            cmd += (["-c:a", "aac", "-b:a", "192k"] if c["info"].get("has_audio") else ["-an"]) + [out]
-        self.status.setText(tr("exporting"))
-        b = Bridge()
-        b.done.connect(lambda _r: self.status.setText("✔ " + tr("saved_to") + "  " + out))
-        b.failed.connect(lambda m: QMessageBox.warning(self, tr("app"), m))
+        if what == "audio":
+            self.settings["export_audio_fmt"] = os.path.splitext(out)[1].lower().lstrip(".")
+            save_settings(self.settings)
+        name = os.path.basename(out)
+        cancel = threading.Event()
+        self._item_export_cancel = cancel
+        b = Bridge(self)
         self._bridges = getattr(self, "_bridges", []) + [b]
+        toast = notify(self, "Exporting " + name, "Starting...", "info",
+                       actions=[("Cancel", lambda *_a: cancel.set())], key="item_export", tray=False)
+        if toast is not None:
+            toast.update_toast(progress=0.0)
 
-        def job():
-            r = subprocess.run(cmd, capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            if r.returncode != 0:
-                raise RuntimeError(r.stderr.decode("utf-8", "replace")[-400:])
-            return out
-        run_bg(job, b)
+        def on_prog(f, m=""):
+            pct = int(round(max(0.0, min(1.0, float(f or 0))) * 100))
+            self.status.setText("Exporting %s: %d%%" % (name, pct))
+            t = toast
+            try:
+                if t is not None and t.isVisible():
+                    t.update_toast(text="%d%%" % pct, progress=max(0.0, min(1.0, float(f or 0))))
+            except RuntimeError:
+                pass
+
+        def finished(ok, msg):
+            self._item_export_cancel = None
+            self.status.setText(("✔ " + tr("saved_to") + "  " + out) if ok else ("Export stopped: " + msg)[:160])
+            kind = "ok" if ok else ("info" if msg == "Cancelled" else "error")
+            acts = [("Show", lambda t: (t.close_toast(), self.open_location(out)))] if ok else []
+            notify(self, ("Exported " + name) if ok else ("Export of %s stopped" % name),
+                   "" if ok else msg[-300:], kind, actions=acts, key="item_export", timeout=9000 if ok else 0, tray=ok)
+
+        b.progress.connect(on_prog)
+        b.done.connect(lambda _r: finished(True, ""))
+        b.failed.connect(lambda m: finished(False, "Cancelled" if "Cancel" in str(m) else str(m)))
+        if what == "image":
+            obj = picked[0][1]
+            run_bg(lambda: IE.export_image(obj, out, tool("ffmpeg"), media.NOWIN), b)
+            return
+        clips, aclips, _a, _b = IE.selection_timeline(self.clips, self.aclips, picked)
+        if what == "audio":
+            run_bg(lambda: IE.audio_only(clips, aclips, out, tool("ffmpeg"), on_progress=lambda f, m="": b.progress.emit(f, m),
+                                         cancel=cancel, nowin=media.NOWIN), b)
+            return
+        from .exporter import export_edit
+        fps = (self.info or {}).get("fps") or 30
+        if len(picked) == 1:
+            k, o = picked[0]
+            if k == "a":  # a video-track clip on its own: as a main clip, full frame
+                clips, aclips = [IE.as_main_clip(c) for c in aclips if c.get("vt")], []
+            W, H = IE.item_size(k, o, self.canvas())
+            fps = (o.get("info") or {}).get("fps") or fps
+            fit = "fit"
+        else:
+            W, H = self.canvas()
+            fit = self.fit if ((self.info or {}).get("has_video") and self.ratio != "original") else "fit"
+        st = copy.deepcopy(self.style())
+        enc = self.settings.get("export_encoder", "auto")
+        run_bg(lambda: export_edit(clips, aclips, [], st, out, W, H, fps, bg=self.settings.get("export_bg", "#000000"),
+                                   encoder=enc, quality="high", fast=False,
+                                   on_progress=lambda f, m="": b.progress.emit(f, m), cancel=cancel, fit=fit,
+                                   overlays=None, compress=False, fx=None), b)
 
     def clip_to_layer(self, i):
         """A main-track clip goes onto a new video track above, at the same time (the main track closes up)."""
@@ -14287,8 +14378,11 @@ class _OutPath:
 
     def text(self):
         n = self.d.name.text().strip() or "MrCaptions"
-        if not n.lower().endswith(".mp4"):
-            n += ".mp4"
+        ext = self.d.out_ext() if hasattr(self.d, "out_ext") else ".mp4"
+        stem, cur = os.path.splitext(n)
+        if cur.lower() in (".mp4", ".mp3", ".wav", ".m4a"):
+            n = stem
+        n += ext
         return os.path.normpath(os.path.join(self.d.folder.text().strip(), n))
 
     def setText(self, path):
@@ -14860,8 +14954,26 @@ class ExportDialog(QDialog):
         self.c_files.toggled.connect(lambda on: on and not any(
             c.isChecked() for c in (self.c_srt, self.c_ass, self.c_vtt, self.c_txt)) and self.c_srt.setChecked(True))
 
-        row4.addWidget(c_perf, 62)
-        row4.addWidget(c_cap, 38)
+        # Audio only: the edit's sound as one file (all clips, sounds, voice-over and voice effects mixed)
+        c_aud, c_aud_l = _card("Audio Only", icon_name="audio")
+        self.c_audio = QCheckBox("Export audio only")
+        self.c_audio.setToolTip("Save only the sound of the edit (every clip, sound effect and voice-over, "
+                                "with their volumes and voice effects) as one audio file. No video is made.")
+        self.c_audio.setChecked(bool(win.settings.get("export_audio_only", False)))
+        self.a_fmt = QComboBox()
+        self.a_fmt.addItem("MP3 (192 kbps)", "mp3")
+        self.a_fmt.addItem("WAV (lossless)", "wav")
+        self.a_fmt.addItem("M4A (AAC)", "m4a")
+        ai_ = self.a_fmt.findData(win.settings.get("export_audio_fmt", "mp3"))
+        self.a_fmt.setCurrentIndex(ai_ if ai_ >= 0 else 0)
+        self.a_fmt.setEnabled(self.c_audio.isChecked())
+        c_aud_l.addWidget(self.c_audio)
+        c_aud_l.addWidget(self.a_fmt)
+        c_aud_l.addStretch(1)
+
+        row4.addWidget(c_perf, 44)
+        row4.addWidget(c_aud, 24)
+        row4.addWidget(c_cap, 32)
         rl.addLayout(row4)
         rl.addStretch(1)
 
@@ -14947,6 +15059,10 @@ class ExportDialog(QDialog):
             self.compress_lvl.setEnabled(on and self.small.isChecked()),
             self._estimate(),
         ))
+        self.c_audio.toggled.connect(self._on_audio_only)
+        self.a_fmt.currentIndexChanged.connect(self._estimate)
+        if self.c_audio.isChecked():
+            self._on_audio_only(True)
         self._preset_syncing = False
         self.preset.currentIndexChanged.connect(self._on_preset_changed)
         for ctrl in (self.q, self.codec, self.fast, self.small, self.compress_lvl):
@@ -14963,6 +15079,23 @@ class ExportDialog(QDialog):
         self._update_prev_tc()
         self._validate_dest()
         QTimer.singleShot(40, self._refresh_ai_summary)
+
+    def audio_only(self):
+        return bool(getattr(self, "c_audio", None) is not None and self.c_audio.isChecked())
+
+    def out_ext(self):
+        return ("." + (self.a_fmt.currentData() or "mp3")) if self.audio_only() else ".mp4"
+
+    def _on_audio_only(self, on):
+        """Audio only turns the video off (and back on when unticked); the format list follows the tick."""
+        self.a_fmt.setEnabled(on)
+        if on:
+            self._video_was_on = self.c_video.isChecked()
+            self.c_video.setChecked(False)
+        elif getattr(self, "_video_was_on", True):
+            self.c_video.setChecked(True)
+        self.c_video.setEnabled(not on)
+        self._estimate()
 
     def _toggle_max(self):
         if self.isMaximized():
@@ -15034,7 +15167,11 @@ class ExportDialog(QDialog):
             d = rng[1] - rng[0]
         m, sec = divmod(int(round(d)), 60)
         txt = "🎞  Duration: %dm %02ds" % (m, sec)
-        if self.c_video.isChecked():
+        if self.audio_only():
+            kbps = {"wav": 1536.0, "m4a": 192.0}.get(self.a_fmt.currentData(), 192.0)
+            mb = d * kbps / 8.0 / 1024.0
+            txt += "   |   Audio file: ~ %s MB" % (max(1, round(mb)))
+        elif self.c_video.isChecked():
             W, H = Q.out_size(*self.win.canvas(), self.res.currentData())
             fps = self.fps.currentData() or (self.win.info or {}).get("fps") or 30
             mbps = 8.0 * ((W * H * fps) / (1920 * 1080 * 30.0)) ** 0.75
@@ -15058,16 +15195,20 @@ class ExportDialog(QDialog):
             self.bg.setText(c.name())
 
     def _browse(self):
-        p, _ = QFileDialog.getSaveFileName(self, tr("save_as"), self.out.text(), "MP4 (*.mp4)")
+        ext = self.out_ext()
+        flt = {".mp3": "MP3 (*.mp3)", ".wav": "WAV (*.wav)", ".m4a": "M4A (*.m4a)"}.get(ext, "MP4 (*.mp4)")
+        p, _ = QFileDialog.getSaveFileName(self, tr("save_as"), self.out.text(), flt)
         if p:
-            self.out.setText(p if p.lower().endswith(".mp4") else p + ".mp4")
+            self.out.setText(p if p.lower().endswith(ext) else p + ext)
             self._validate_dest()
 
     def _save_export_settings(self, notify=False):
         w = self.win
         w.settings.update(
             export_folder=self.folder.text().strip(),
-            export_video_on=self.c_video.isChecked(),
+            export_video_on=self.c_video.isChecked() if not self.audio_only() else getattr(self, "_video_was_on", True),
+            export_audio_only=self.audio_only(),
+            export_audio_fmt=self.a_fmt.currentData() or "mp3",
             export_preset=self.preset.currentData() or "Custom",
             export_res=self.res.currentData(),
             export_quality=self.q.currentData(),
@@ -15159,7 +15300,13 @@ class ExportDialog(QDialog):
             open(base + ".ass", "w", encoding="utf-8-sig").write(
                 build_ass(caps, templates.get(w.tpl_id), W, H, w.opts))
             written.append(base + ".ass")
+        if self.audio_only():
+            self._start_audio(out, written)
+            return
         if not self.c_video.isChecked():
+            if not written:
+                self.msg.setText("⚠ Nothing to export: turn on Enable Video, Export audio only or caption files.")
+                return
             self._voice_played = False
             self._finish(written)
             return
@@ -15216,6 +15363,44 @@ class ExportDialog(QDialog):
             _tel.capture("export_started", {"width": W, "height": H, "fps": float(fps or 30), "encoder": str(enc), "clips": len(clips), "aclips": len(aclips), "caps": len(caps)})
         except Exception:
             pass
+
+    def _start_audio(self, out, written):
+        """Export only the sound: the same mix the video would get (track mutes, In / Out range included)."""
+        from . import item_export as IE
+        from .paths import tool
+        w = self.win
+        self.win.settings["export_audio_fmt"] = self.a_fmt.currentData() or "mp3"
+        clips, aclips, caps = Q.apply_tracks(w.clips, w.aclips, copy.deepcopy(w.caps), w.tflags)
+        clips, aclips = copy.deepcopy(clips), copy.deepcopy(aclips)
+        rng = w.inout() if self.c_range.isChecked() else None
+        if rng:
+            clips, aclips = Q.slice_edit(clips, aclips, [], rng[0], rng[1])[:2]
+        if not IE.has_sound(clips, aclips):
+            self.msg.setText("⚠ This edit has no sound to export.")
+            return
+        length = (rng[1] - rng[0]) if rng else w.duration()
+        self.running = True
+        self._voice_played = False
+        self._export_t0 = time.monotonic()
+        self.cancel.clear()
+        self._exp_mp.stop()
+        self.go.setText("✕  " + tr("cancel"))
+        self.close_btn.hide()
+        self.open_btn.hide()
+        self.prog.reset()
+        self.prog.setRange(0, 1000)
+        self.prog.setValue(0)
+        self.prog.show()
+        self.prog.start_anim()
+        self.msg.setText("Exporting audio... 0%")
+        br = Bridge(self)
+        br.progress.connect(self._on_export_progress)
+        br.done.connect(lambda p: self._finish(written + [p]))
+        br.failed.connect(self._failed)
+        self._br = br
+        cancel = self.cancel
+        run_bg(lambda: IE.audio_only(clips, aclips, out, tool("ffmpeg"), on_progress=lambda f, m="": br.progress.emit(f, m),
+                                     cancel=cancel, nowin=media.NOWIN, length=length), br)
 
     def _on_export_progress(self, f, m=""):
         if not self.running or self.cancel.is_set():

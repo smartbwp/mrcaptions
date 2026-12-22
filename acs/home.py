@@ -302,8 +302,11 @@ class HomePage(QWidget):
         self.lang_combo.setCurrentIndex([c for c, _ in LANGS].index(lang()))
         self.lang_combo.currentIndexChanged.connect(lambda i: self.lang_changed.emit(self.lang_combo.itemData(i)))
         sv.addWidget(self.lang_combo)
-        credit = QLabel('%s v%s<br>%s <a href="%s" style="color:#3EA76A;text-decoration:none">%s</a>'
-                        % (APP_NAME, __version__, tr("built_by"), CHANNEL_URL, AUTHOR))
+        from .feature_check import build_id
+        bid = build_id()
+        credit = QLabel('%s v%s%s<br>%s <a href="%s" style="color:#3EA76A;text-decoration:none">%s</a>'
+                        % (APP_NAME, __version__, (" · build %s" % bid.split()[0]) if bid != "source" else "",
+                           tr("built_by"), CHANNEL_URL, AUTHOR))
         credit.setObjectName("status")
         credit.setTextFormat(Qt.RichText)
         credit.setOpenExternalLinks(True)

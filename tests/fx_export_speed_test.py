@@ -170,6 +170,15 @@ check("effect threads follow the CPU", got == want, got)
 print("     this PC: %d CPU threads -> %d effect threads" % (os.cpu_count() or 0, FX.fx_worker_count()))
 
 
+# progress bar: the effects pass gets the share of the time it really takes
+from acs.adaptive_export_manager import fx_progress_share  # noqa: E402
+whole = fx_progress_share([{"fx": "vintage_fade", "start": 0, "dur": 100}], 100.0, 0.04)
+half = fx_progress_share([{"fx": "vintage_fade", "start": 0, "dur": 30}, {"fx": "grain", "start": 20, "dur": 30}], 100.0, 0.04)
+none = fx_progress_share([], 100.0, 0.04)
+check("progress: a whole-video effect gets most of the bar", 0.6 < whole < 0.7, round(whole, 3))
+check("progress: effects on half the video get half of that", abs(half - whole * 0.5) < 0.02, round(half, 3))
+check("progress: no frame effect keeps the small old share", none == 0.12, none)
+
 # 5 ---------------------------------------------------------------- speed
 def ms(fn, n=6):
     fn()
