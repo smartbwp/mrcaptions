@@ -60,7 +60,7 @@ def run(holder, log_path, exit_code=None):
             STK.draw_sticker(qp, "stk_icon_heart", QRectF(0, 0, 60, 60))
             qp.end()
             white = sum(1 for y in range(30, 90, 3) for x in range(30, 90, 3) if im.pixelColor(x, y).lightness() > 220)
-            check("social logos and icons draw (SVG support packed)", white > 5, white)
+            check("social logos and icons draw", white > 5, white)
             uni = getattr(w, "uni_in", None)
             check("Uniform scale switch in the Style tab", uni is not None)
             if uni is not None:

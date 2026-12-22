@@ -30,10 +30,3 @@ ICONS = {
     'sparkles': ('Sparkles', '#A855F7', '<path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z" /> <path d="M20 3v4" /> <path d="M22 5h-4" /> <path d="M4 17v2" /> <path d="M5 18H3" />'),
     'megaphone': ('Announce', '#E11D48', '<path d="m3 11 18-5v12L3 14v-3z" /> <path d="M11.6 16.8a3 3 0 1 1-5.8-1.6" />'),
 }
-
-
-def svg(slug, color="#FFFFFF"):
-    """The icon as an SVG document drawn in one colour."""
-    _name, _col, body = ICONS[slug]
-    return ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="%s" stroke-width="2" '
-            'stroke-linecap="round" stroke-linejoin="round">%s</svg>' % (color, body)).encode("utf-8")

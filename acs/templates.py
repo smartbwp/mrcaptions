@@ -444,10 +444,10 @@ T("tr_red_key", "Red Keyword", N + ["Word", "Hits"], font="Poppins", upper=True,
   hi="#FF3B30", ow=0.14, shadow="#000000", sd=0.05, sa=0.8, hi_anim="scale", hi_scale=1.12, sample="Don't MISS this")
 T("tr_orange_bold", "Orange Bold", N + ["Word"], font="Anton", upper=True, size=0.086, mode="word", hi="#FF8A00",
   ow=0.12, shadow="#000000", sd=0.06, sa=0.85, skew=-0.10, sample="Big bold words")
-T("tr_word_pop_clean", "Clean Word Pop", N + ["Animated", "Basic"], font="Poppins", size=0.068, mode="word",
+T("tr_word_pop_clean", "Clean Word Pop", N + ["Basic"], font="Poppins", size=0.068, mode="word",
   word_in="pop", hi="#FFFFFF", color="#FFFFFF", ow=0.10, shadow="#000000", sd=0.05, sa=0.65,
   sample="Clean and simple")
-T("tr_bounce_one", "One Word Bounce", N + ["Animated", "Viral"], font="Luckiest Guy", upper=True, size=0.10,
+T("tr_bounce_one", "One Word Bounce", N + ["Viral"], font="Luckiest Guy", upper=True, size=0.10,
   mode="single", anim="bounce", color="#FFFFFF", ow=0.16, shadow="#000000", sd=0.07, sa=0.9, pos="middle",
   sample="Bounce")
 T("tr_phrase_block", "Phrase Block", N + ["Basic", "Podcast"], font="Montserrat", size=0.058, mode="line",

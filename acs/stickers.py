@@ -140,20 +140,34 @@ def _ink_for(bg_hex):
 
 
 def _logo_image(slug, color, px, icon=False):
+    """The logo (filled) or icon (2 px round stroke) drawn from its own SVG shape data with QPainterPath, so no
+    Qt SVG module is needed (older installs updated by the patch don't have it)."""
     key = (slug, color, int(px), icon)
     im = _LOGO_CACHE.get(key)
     if im is None:
-        from PySide6.QtSvg import QSvgRenderer
+        from .svgpath import path_from_d, shapes_path
         if icon:
-            from .creator_icons import svg
+            from .creator_icons import ICONS
+            path = shapes_path(ICONS[slug][2])
         else:
-            from .social_logos import svg
+            from .social_logos import LOGOS
+            path = path_from_d(LOGOS[slug][2])
+            path.setFillRule(Qt.WindingFill)
         im = QImage(int(px), int(px), QImage.Format_ARGB32_Premultiplied)
         im.fill(Qt.transparent)
         q = QPainter(im)
-        q.setRenderHint(QPainter.Antialiasing, True)
-        QSvgRenderer(svg(slug, color)).render(q, QRectF(0, 0, px, px))
-        q.end()
+        try:
+            q.setRenderHint(QPainter.Antialiasing, True)
+            q.scale(px / 24.0, px / 24.0)
+            if icon:
+                q.setBrush(Qt.NoBrush)
+                q.setPen(QPen(QColor(color), 2.0, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            else:
+                q.setPen(Qt.NoPen)
+                q.setBrush(QColor(color))
+            q.drawPath(path)
+        finally:
+            q.end()
         if len(_LOGO_CACHE) > 200:
             _LOGO_CACHE.clear()
         _LOGO_CACHE[key] = im
@@ -242,7 +256,11 @@ def draw_sticker(p: QPainter, sid: str, r: QRectF, t: float = 0.0, custom_path: 
         return
     _id, nm, _cat, is_anim, label, bg_hex, fg_hex, glyph = meta
     if sid.startswith(("stk_logo_", "stk_pill_", "stk_icon_")):
-        _draw_logo_sticker(p, sid, r, meta)
+        try:
+            _draw_logo_sticker(p, sid, r, meta)
+        except Exception:  # never leave the painter half-used: that can close the app
+            import traceback
+            traceback.print_exc()
         p.restore()
         return
 
