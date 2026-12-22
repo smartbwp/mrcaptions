@@ -132,6 +132,30 @@ def fake(self=None):
     def s3():
         kinds = [c.s.kind for c in cards()]
         check("habit and retake suggested", "habit" in kinds and "retake" in kinds, kinds)
+        # coloured marks on the timeline
+        tl = w.tl
+        rmk = [m for m in tl.brain_marks if m["kind"] == "retake"]
+        check("timeline: the line said twice has an amber mark that can be cut", rmk and rmk[0]["color"] == "#F0B43C"
+              and rmk[0]["cut"], tl.brain_marks)
+        check("timeline: a card with no place gets no mark", not [m for m in tl.brain_marks if m["kind"] == "habit"])
+        tl.grab()   # paint, so the tags are placed
+        hits = [h for h in tl._bm_hits if rmk and h[1] == rmk[0]["id"]]
+        check("timeline: the mark has a tag and a Cut part", sorted(h[3] for h in hits) == ["cut", "go"],
+              [h[1:] for h in tl._bm_hits])
+        from PySide6.QtCore import Qt as _Qt
+        from PySide6.QtTest import QTest
+        if hits:
+            w.seek(30.0)
+            go = [h for h in hits if h[3] == "go"][0]
+            QTest.mouseClick(tl, _Qt.LeftButton, pos=go[0].center().toPoint())
+            QApplication.processEvents()
+            check("timeline: clicking the tag goes there", abs(w._t - rmk[0]["s"]) < 0.2, (w._t, rmk[0]["s"]))
+        w.settings["brain_marks"] = False
+        brain().sync_marks()
+        check("timeline: marks can be turned off", tl.brain_marks == [])
+        w.settings["brain_marks"] = True
+        brain().sync_marks()
+        check("timeline: and on again", bool(tl.brain_marks))
         hc = [c for c in cards() if c.s.kind == "habit"][0]
         brain()._go(hc.s)
         check("apply to the rest through undo", [c.get("speed") for c in w.clips] == [1.2] * 4)
@@ -146,6 +170,8 @@ def fake(self=None):
             check("retake removed", len(w.caps) == n_caps - 1 and Q.main_total(w.clips) < dur0 - 2,
                   (len(w.caps), Q.main_total(w.clips), dur0))
             check("kept choice recorded", st.data["choices"]["retake"]["kept"] == 1)
+            check("timeline: the mark goes away with its card", not [m for m in w.tl.brain_marks
+                                                                     if m["id"] == rc[0].s.id])
         # caption correction is learned
         i = next(k for k, c in enumerate(w.caps) if "mrcaption" in " ".join(x["t"] for x in c["words"]))
         w.select_caption(i)
@@ -179,6 +205,24 @@ def fake(self=None):
         check("Brain settings: no option cut off at the right", not cut, cut)
         px = d.grab().toImage().pixelColor(6, d.height() - 6)
         check("Brain settings: dark like the app", px.lightness() < 90, px.name())
+        labels = [o.text() for o in d.findChildren(QCheckBox)]
+        check("Brain settings: marks and continue-after-power-cut switches",
+              any("coloured marks" in t for t in labels) and any("power cut" in t for t in labels), labels)
+        check("Brain settings: no YouTube sign-in without a Google client (switch off, Coming later)",
+              not d.c_yt.isEnabled() and not d.yt_btn.isVisibleTo(d))
+        d.c_resume.setChecked(False)
+        import acs.ui as _UI
+        _real_save = _UI.save_settings
+        _UI.save_settings = lambda *_a, **_k: None   # never write the PC's own settings file
+        try:
+            d._save()
+        finally:
+            _UI.save_settings = _real_save
+        from acs import export_resume as ER
+        check("Brain settings: turning resume off reaches the export", ER.ENABLED is False
+              and w.settings.get("brain_resume_export") is False)
+        w.settings["brain_resume_export"] = True
+        ER.ENABLED = True
         d.close()
         # export doctor
         box_txt = []

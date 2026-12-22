@@ -533,11 +533,13 @@ class AIEditorPanel(QWidget):
         cl = QVBoxLayout(chat_w)
         cl.setContentsMargins(10, 8, 10, 8)
         cl.setSpacing(6)
-        from .ui_brain import BrainPanel, start_shared_update
+        from .ui_brain import BrainPanel, start_resume_check, start_shared_update, start_youtube_learn
         self.brain = BrainPanel(win, chat_w)
         cl.addWidget(self.brain, 1)
         bl_ = self.brain.chat_layout  # the chat lives on the Brain's own Chat page (full height, never hidden)
         start_shared_update(getattr(win, "settings", {}) or {})
+        start_resume_check(win)       # "your export can continue" after a power cut
+        start_youtube_learn(win)      # lessons from the user's own channel, once a day, when signed in
 
         # Active Provider & Model Bar + Session controls
         pr_row = QHBoxLayout()

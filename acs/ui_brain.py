@@ -14,7 +14,8 @@ from PySide6.QtWidgets import (QStackedWidget, QButtonGroup, QCheckBox, QComboBo
                                QLineEdit, QListWidget, QMessageBox, QPushButton, QRadioButton, QScrollArea,
                                QSizePolicy, QVBoxLayout, QWidget)
 
-from .brain import analyzers as AN, chat as CH, finder as FD, habits as H, net, selffix, shared
+from .brain import analyzers as AN, chat as CH, finder as FD, habits as H, marks as MK, net, selffix, shared
+from .brain import youtube_auth as YA
 from .brain.store import BrainStore
 
 GREEN, AMBER, TEXT, SUB, CARD, LINE = "#3EA76A", "#F0B43C", "#F0F2F5", "#969CA4", "#232427", "#34363A"
@@ -66,6 +67,75 @@ def start_shared_update(settings):
         data = shared.update()
         shared.install(store(), data)
     threading.Thread(target=work, daemon=True).start()
+
+
+class _Bus(QObject):
+    """Results of background work, delivered on the window's thread."""
+    done = Signal(object)
+
+
+def start_resume_check(win):
+    """On start: apply the "continue an export" setting, and say once if an export stopped half-way (power cut)."""
+    from . import export_resume as ER
+    s = getattr(win, "settings", {}) or {}
+    ER.ENABLED = bool(s.get("brain_resume_export", True))
+    if not ER.ENABLED:
+        return
+    bus = _Bus(win)
+
+    def show(line):
+        if not line:
+            return
+        try:
+            from .notify import notify
+            notify(win, "Your export can continue", line, kind="info", key="export_resume", tray=False)
+        except Exception:
+            pass
+        st = getattr(win, "status", None)
+        if st is not None and hasattr(st, "setText"):
+            st.setText(line)
+    bus.done.connect(show)
+
+    def work():
+        try:
+            line = ER.notice()
+        except Exception:
+            line = ""
+        bus.done.emit(line)
+    threading.Thread(target=work, daemon=True).start()
+    win._resume_bus = bus   # keep it alive until the answer comes
+
+
+def start_youtube_learn(win, force=False, on_done=None):
+    """Learn from the user's own channel in the background (signed in and switched on; once a day)."""
+    s = getattr(win, "settings", {}) or {}
+    if not (s.get("brain_youtube") and YA.available(s) and YA.signed_in()) or net.mode(s) == "pc_only":
+        return False
+    bus = _Bus(win)
+
+    def done(res):
+        try:
+            from .ui import save_settings
+            save_settings(s)
+        except Exception:
+            pass
+        if on_done is not None:
+            on_done(res)
+    bus.done.connect(done)
+
+    def work():
+        if not net.can_use_internet(s):
+            return   # no internet now: next start tries again
+        try:
+            res = YA.learn(store(), s, force=force)
+        except YA.SignInError as e:
+            res = str(e)
+        except Exception as e:
+            res = "Could not read your channel: %s" % str(e)[:120]
+        bus.done.emit(res)
+    threading.Thread(target=work, daemon=True).start()
+    win._yt_bus = bus
+    return True
 
 
 def project_of(win):
@@ -178,6 +248,8 @@ class BrainPanel(QWidget):
         self._applying = False
         self._undo_mark = None     # (suggestion, undo depth right after applying it)
         self._seen = {}            # clip id -> watched fields, to notice repeated edits
+        self._gone = set()         # (suggestion id, list place) already cut or kept from a card's list
+        self._marks_hooked = False
         self.setObjectName("brainPanel")
         self.setStyleSheet(CSS)
         # One simple, full layout: a title row, three big buttons (Suggestions / Find / Chat) and one page at a
@@ -244,6 +316,7 @@ class BrainPanel(QWidget):
         sa.setWidget(self.cards_w)
         sa.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)  # cards fit the width; they never scroll sideways
         sa.setMinimumHeight(80)
+        self.cards_area = sa
         sv.addWidget(sa, 1)
         self.pages.addWidget(sp)
 
@@ -389,6 +462,52 @@ class BrainPanel(QWidget):
         self.skip_all_btn.setVisible(len(out) > 1)
         self._seg_counts(n_sug=len(out[:12]))
         self._learned_line()
+        self._gone = set()
+        self.sync_marks()
+
+    # ------------------------------------------------------------------ coloured marks on the timeline
+    def sync_marks(self):
+        """Show the cards' places on the timeline (Brain settings can turn this off)."""
+        tl = getattr(self.win, "tl", None)
+        if tl is None or not hasattr(tl, "set_brain_marks"):
+            return
+        if not self._marks_hooked:
+            tl.brain_mark_clicked.connect(self._mark_clicked)
+            self._marks_hooked = True
+        if not self.settings.get("brain_marks", True):
+            tl.set_brain_marks([])
+            return
+        ms = MK.marks_for([c.s for c in self._card_list()], getattr(tl, "duration", None))
+        tl.set_brain_marks([m for m in ms if (m["id"], m["item"]) not in self._gone])
+
+    def _mark_clicked(self, sid, item, act):
+        card = next((c for c in self._card_list() if c.s.id == sid), None)
+        if card is None:
+            return
+        s = card.s
+        items = s.data.get("items") or []
+        ranges = s.data.get("ranges") or []
+        place = None
+        if item >= 0 and item < len(items):
+            place = items[item]
+        elif item >= 0 and item < len(ranges):
+            place = {"s": ranges[item][0], "e": ranges[item][1]}
+        if act == "cut":
+            if place is not None:
+                self._gone.add((sid, item))
+                self._item(s, place, "cut", None)
+            else:
+                self._go(s)
+            self.sync_marks()
+            return
+        t = place["s"] if place is not None else (s.at if s.at is not None else (s.span or (0,))[0])
+        if hasattr(self.win, "seek"):
+            self.win.seek(float(t))
+        self.show_page(0)
+        try:
+            self.cards_area.ensureWidgetVisible(card)
+        except Exception:
+            pass
 
     def _card_list(self):
         return [self.cards.itemAt(i).widget() for i in range(self.cards.count())
@@ -408,6 +527,11 @@ class BrainPanel(QWidget):
             return
         if row is not None:
             row.hide()
+        try:
+            self._gone.add((s.id, (s.data.get("items") or []).index(it)))
+        except ValueError:
+            pass
+        self.sync_marks()
         if what == "keep":
             decide(s, "skipped", self.settings)
             self._learned_line()
@@ -423,6 +547,7 @@ class BrainPanel(QWidget):
                 w.hide()
                 w.deleteLater()
         self._seg_counts(n_sug=len(self._card_list()))
+        self.sync_marks()
 
     def _skip(self, s):
         decide(s, "skipped", self.settings)
@@ -693,6 +818,7 @@ class BrainPanel(QWidget):
         BrainSettingsDialog(self.win, self).exec()
         self.update_chip()
         self._learned_line()
+        self.sync_marks()
 
 
 class BrainSettingsDialog(QDialog):
@@ -769,12 +895,26 @@ QDialog#brainSettings QComboBox QAbstractItemView { background: %(card)s; color:
                            "%d lessons from your videos." % (sm["choices"], sm["habits"], sm["words"], sm["lessons"]))
         self.c_yt = QCheckBox("Learn from my YouTube channel (where viewers stop watching)")
         self.c_yt.setChecked(bool(s.get("brain_youtube")))
-        from .brain import youtube as YT
-        if not s.get("brain_youtube_client_id"):
-            self.c_yt.setEnabled(False)
-            self.c_yt.setToolTip("Coming later: this needs a YouTube sign-in that MrCaptions doesn't have yet")
-        v.addWidget(self.c_yt)
-        _ = YT
+        yrow = QHBoxLayout()
+        yrow.addWidget(self.c_yt, 1)
+        self.yt_btn = QPushButton("")
+        self.yt_btn.setObjectName("brainLink")
+        self.yt_btn.clicked.connect(self._yt_button)
+        yrow.addWidget(self.yt_btn)
+        v.addLayout(yrow)
+        self.yt_line = sub("")
+        self._yt_busy = False
+        self._yt_cancel = False
+        self._yt_bus = _Bus(self)
+        self._yt_bus.done.connect(self._yt_finished)
+        self._yt_refresh()
+
+        head("TIMELINE")
+        self.c_marks = QCheckBox("Show what the Brain finds as coloured marks on the timeline")
+        self.c_marks.setChecked(bool(s.get("brain_marks", True)))
+        v.addWidget(self.c_marks)
+        sub("Amber: something to cut. Red: viewers may stop watching. Green: best part for a Short. "
+            "Blue: pictures fit here. Click a mark to go there.")
 
         head("SHARING AND FIXES")
         self.c_share = QCheckBox("Help other users: share which suggestions people keep (no names)")
@@ -785,6 +925,11 @@ QDialog#brainSettings QComboBox QAbstractItemView { background: %(card)s; color:
         self.c_fix.setChecked(bool(s.get("brain_selffix", True)))
         v.addWidget(self.c_fix)
         sub("If the drive is full, the Brain deletes MrCaptions' own old temporary files and tries once more.")
+        self.c_resume = QCheckBox("Continue an export after a power cut")
+        self.c_resume.setChecked(bool(s.get("brain_resume_export", True)))
+        v.addWidget(self.c_resume)
+        sub("Exports longer than a minute are kept safe while they run. If the PC turns off, export again with the "
+            "same settings and it continues from where it stopped.")
         rh = QHBoxLayout()
         rh.addWidget(QLabel("Send bug reports to MrCaptions:"))
         self.rep = QComboBox()
@@ -809,6 +954,72 @@ QDialog#brainSettings QComboBox QAbstractItemView { background: %(card)s; color:
         v.addLayout(bh)
         self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
 
+    # ------------------------------------------------------------------ YouTube sign-in
+    def _yt_refresh(self):
+        s = self.win.settings
+        if self._yt_busy:
+            self.c_yt.setEnabled(False)
+            self.yt_btn.setText("Cancel")
+            self.yt_btn.show()
+            self.yt_line.setText("Finish signing in on the Google page in your browser...")
+            return
+        if not YA.available(s):
+            self.c_yt.setEnabled(False)
+            self.c_yt.setToolTip("Coming later: this needs a YouTube sign-in that MrCaptions doesn't have yet")
+            self.yt_btn.hide()
+            self.yt_line.hide()
+            return
+        self.yt_line.show()
+        self.yt_btn.show()
+        if YA.signed_in():
+            n = len([x for x in store().lessons() if x.get("source") == "youtube" and x.get("rule") != "read"])
+            self.c_yt.setEnabled(True)
+            self.yt_btn.setText("Sign out")
+            self.yt_line.setText("Signed in to YouTube. Lessons from your videos: %d. MrCaptions only reads your "
+                                 "channel's numbers; it can't upload or change anything." % n)
+        else:
+            self.c_yt.setEnabled(False)
+            self.c_yt.setChecked(False)
+            self.yt_btn.setText("Sign in with YouTube")
+            self.yt_line.setText("Sign in with your channel's Google account. MrCaptions only reads your channel's "
+                                 "numbers; it can't upload or change anything.")
+
+    def _yt_button(self):
+        if self._yt_busy:
+            self._yt_cancel = True
+            return
+        if YA.signed_in():
+            threading.Thread(target=lambda: (YA.sign_out(), self._yt_bus.done.emit("signed_out")),
+                             daemon=True).start()
+            return
+        self._yt_busy, self._yt_cancel = True, False
+        self._yt_refresh()
+        settings = dict(self.win.settings)
+
+        def work():
+            try:
+                YA.sign_in(settings, cancel=lambda: self._yt_cancel)
+                res = "signed_in"
+            except YA.SignInError as e:
+                res = str(e)
+            except Exception as e:
+                res = "The sign-in did not work: %s" % str(e)[:120]
+            self._yt_bus.done.emit(res)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _yt_finished(self, res):
+        self._yt_busy = False
+        self._yt_refresh()
+        if res == "signed_in":
+            self.c_yt.setChecked(True)
+            self.yt_line.setText("Signed in. The Brain will read your newest videos when you press Done.")
+        elif res != "signed_out" and res:
+            self.yt_line.setText(str(res))
+
+    def reject(self):
+        self._yt_cancel = True
+        super().reject()
+
     def _forget(self):
         if QMessageBox.question(self, "Forget everything",
                                 "Delete everything the brain learned on this PC? This can't be undone.") \
@@ -823,12 +1034,22 @@ QDialog#brainSettings QComboBox QAbstractItemView { background: %(card)s; color:
         s["brain_share_counts"] = self.c_share.isChecked()
         s["brain_selffix"] = self.c_fix.isChecked()
         s["brain_bug_reports"] = self.rep.currentData()
+        s["brain_marks"] = self.c_marks.isChecked()
+        s["brain_resume_export"] = self.c_resume.isChecked()
+        self._yt_cancel = True
+        try:
+            from . import export_resume as ER
+            ER.ENABLED = s["brain_resume_export"]
+        except Exception:
+            pass
         store().set_learning(self.c_learn.isChecked())
         try:
             from .ui import save_settings
             save_settings(s)
         except Exception:
             pass
+        if s.get("brain_youtube"):
+            start_youtube_learn(self.win, force=True)
         self.accept()
 
 

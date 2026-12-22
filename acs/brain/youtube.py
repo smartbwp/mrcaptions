@@ -4,9 +4,9 @@ YouTube Analytics gives, for each published video, the share of viewers still wa
 (dimension elapsedVideoTimeRatio, metric audienceWatchRatio). From that the brain learns lessons such as
 "in this channel's videos many viewers leave after 8 s of intro" and the editor shows them before the next export.
 
-Signing in to YouTube needs a Google OAuth client for MrCaptions (a free Google Cloud project with the
-"YouTube Analytics API" turned on). Until the app has one (setting brain_youtube_client_id), this part stays off:
-`lessons_from_curve` still works on any curve, so it is fully tested without an account.
+Signing in is in youtube_auth.py (Google's sign-in for desktop apps). It needs a Google OAuth client for MrCaptions
+(a free Google Cloud project with the YouTube Analytics API and YouTube Data API turned on). Until the build has one,
+this part stays off: `lessons_from_curve` still works on any curve, so it is fully tested without an account.
 """
 import json
 import urllib.parse
@@ -45,7 +45,7 @@ def lessons_from_curve(duration, curve, video_id=""):
     return out
 
 
-def fetch_curve(access_token, video_id, start="2020-01-01", end=None, timeout=20):
+def fetch_curve(access_token, video_id, start="2020-01-01", end=None, timeout=20, opener=urllib.request.urlopen):
     """Audience retention of one video, as [(ratio, watch_ratio)]. Needs a signed-in token with the
     yt-analytics.readonly scope."""
     import datetime
@@ -54,11 +54,13 @@ def fetch_curve(access_token, video_id, start="2020-01-01", end=None, timeout=20
                                 "metrics": "audienceWatchRatio", "dimensions": "elapsedVideoTimeRatio",
                                 "filters": "video==%s" % video_id})
     req = urllib.request.Request(API + "?" + q, headers={"Authorization": "Bearer " + access_token})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    with opener(req, timeout=timeout) as r:
         d = json.load(r)
     return [(row[0], row[1]) for row in d.get("rows") or []]
 
 
 def enabled(settings):
+    """Learning from the channel is on: the switch is on, this build can sign in, and the user did."""
+    from . import youtube_auth as A
     s = settings or {}
-    return bool(s.get("brain_youtube", False) and s.get("brain_youtube_client_id"))
+    return bool(s.get("brain_youtube", False) and A.available(s) and A.signed_in())

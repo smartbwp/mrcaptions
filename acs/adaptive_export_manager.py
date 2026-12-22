@@ -458,11 +458,12 @@ def fx_progress_share(fx, total, base):
 def adaptive_export_edit(clips, aclips, caps, st, out, W, H, fps=30.0, bg="#000000", encoder="auto",
                          quality="high", fast=False, on_progress=None, cancel=None, _hw=True,
                          fit="fit", overlays=None, compress=False, fx=None, preset_name="Custom", codec="auto",
-                         check_space=True):
+                         check_space=True, resume=None):
     """Full adaptive export orchestration preserving all timeline layers, audio tracks, effects, and captions.
 
     check_space: compare free space with what the export needs before starting (DiskFullError if short).
-    A drive that fills mid-export also ends in DiskFullError, after the half-written files are removed."""
+    A drive that fills mid-export also ends in DiskFullError, after the half-written files are removed.
+    resume: write a long export so it can continue after a power cut (acs/export_resume.py); None = the setting."""
     from .task_scheduler import P_PROXY, SCHEDULER
     SCHEDULER.pause_low_priority(P_PROXY)
     SCHEDULER.cancel_low_priority(P_PROXY)
@@ -472,7 +473,7 @@ def adaptive_export_edit(clips, aclips, caps, st, out, W, H, fps=30.0, bg="#0000
             clips, aclips, caps, st, out, W, H, fps=fps, bg=bg, encoder=encoder,
             quality=quality, fast=fast, on_progress=on_progress, cancel=cancel, _hw=_hw,
             fit=fit, overlays=overlays, compress=compress, fx=fx, preset_name=preset_name, codec=codec,
-            check_space=check_space,
+            check_space=check_space, resume=resume,
         )
     except Exception as e:
         _raise_if_disk_full(e, out, t0)
@@ -511,7 +512,7 @@ def _raise_if_disk_full(e, out, t0):
 def _adaptive_export_edit_impl(clips, aclips, caps, st, out, W, H, fps=30.0, bg="#000000", encoder="auto",
                                quality="high", fast=False, on_progress=None, cancel=None, _hw=True,
                                fit="fit", overlays=None, compress=False, fx=None, preset_name="Custom", codec="auto",
-                               check_space=True):
+                               check_space=True, resume=None):
     raw_prog = on_progress or (lambda f, msg="": None)
     _max_p = [0.0]
 
@@ -523,6 +524,8 @@ def _adaptive_export_edit_impl(clips, aclips, caps, st, out, W, H, fps=30.0, bg=
     prog(0.01, "analyzing PC hardware...")
     W, H = Q._even(W), Q._even(H)
     total = Q.video_total(clips, aclips)
+    rjob = _resume_job(clips, aclips, caps, st, out, W, H, fps, bg, encoder, quality, fast, _hw, fit, overlays,
+                       compress, fx, preset_name, codec, total, resume)
 
     work = os.path.join(TEMP, "export")
     shutil.rmtree(work, ignore_errors=True)
@@ -571,7 +574,16 @@ def _adaptive_export_edit_impl(clips, aclips, caps, st, out, W, H, fps=30.0, bg=
         need_tmp += need_caps
         hint = ("Most of it is temporary caption frames. Fast export draws most caption styles without them."
                 if need_caps > need_out and not fast else "")
-        DS.check_space([(out, need_out), (work, need_tmp)], job="export", hint=hint)
+        if rjob is not None:
+            # the resumable copy is written in temp first, then copied to the export file
+            try:
+                DS.check_space([(out, need_out), (work, need_tmp), (rjob.folder, need_out)], job="export",
+                               hint=hint)
+            except DS.DiskFullError:
+                log.info("Export resume off for this export: not enough room for its temp copy")
+                rjob = None
+        if rjob is None:
+            DS.check_space([(out, need_out), (work, need_tmp)], job="export", hint=hint)
 
     # 1. Background removal masks
     from . import bgremove as BR
@@ -688,6 +700,20 @@ def _adaptive_export_edit_impl(clips, aclips, caps, st, out, W, H, fps=30.0, bg=
         backend, codec = attempt
         lbl = f"{'NVIDIA NVENC' if backend == 'nvenc' else ('Intel QSV' if backend == 'qsv' else ('AMD AMF' if backend == 'amf' else 'CPU'))} ({codec})"
         mon.set_method(lbl)
+        base, span = ff_base, max(0.05, 0.98 - ff_base)
+        if rjob is not None:
+            off = rjob.begin("%s %s" % (backend, codec))
+            mon.total_duration = max(0.1, float(total) - off)
+            if rjob.complete:
+                log.info("Export resume: every part was already made, joining them")
+                return 0, ""
+            if off > 0:
+                # FFmpeg reports the time from where it starts: the bar continues from the part already done
+                from .export_resume import fmt_time
+                done = off / max(0.01, float(total))
+                base, span = ff_base + span * done, span * (1.0 - done)
+                log.info("Export resume: continuing at %.2f s of %.2f s", off, total)
+                prog(base, "Continuing from %s (made before the export stopped)" % fmt_time(off))
         venc = _codec_flags(backend, codec, fast, quality, big, comp_lvl)
         if _lim:
             venc = [str(_lim) if (i > 0 and venc[i - 1] == "-threads") else a for i, a in enumerate(venc)]
@@ -703,8 +729,11 @@ def _adaptive_export_edit_impl(clips, aclips, caps, st, out, W, H, fps=30.0, bg=
         if flst:
             cmd += ["-f", "concat", "-safe", "0", "-i", flst]
         cmd += ["-filter_complex", base_fc, "-map", "[v]", "-map", "[aseq]"] + venc + [
-            "-r", "%.3f" % fps, "-g", str(max(15, int(round(fps * 2)))),
-            "-c:a", "aac", "-b:a", ab, "-movflags", "+faststart", "-t", "%.3f" % total, render_out]
+            "-r", "%.3f" % fps, "-g", str(max(15, int(round(fps * 2)))), "-c:a", "aac", "-b:a", ab]
+        if rjob is not None:
+            cmd += rjob.output_args()   # a part file that survives a power cut, joined into the export below
+        else:
+            cmd += ["-movflags", "+faststart", "-t", "%.3f" % total, render_out]
         cmd = M.safe_ffmpeg_cmd(cmd, work, "graph.txt")
         err_log = os.path.join(work, "ffmpeg_err.log")
         err_fh = open(err_log, "wb")
@@ -731,7 +760,7 @@ def _adaptive_export_edit_impl(clips, aclips, caps, st, out, W, H, fps=30.0, bg=
                 if cancel is not None and cancel.is_set():
                     p.kill()
                     raise RuntimeError("Cancelled")
-                mon.feed_line(line, base_frac=ff_base, span_frac=max(0.05, 0.98 - ff_base))
+                mon.feed_line(line, base_frac=base, span_frac=span)
             p.wait()
             if cancel is not None and cancel.is_set():
                 raise RuntimeError("Cancelled")
@@ -764,7 +793,19 @@ def _adaptive_export_edit_impl(clips, aclips, caps, st, out, W, H, fps=30.0, bg=
         mon.set_method(f"{new_att[0].upper()} ({new_att[1]})", note=msg)
         prog(cap_prog_base, msg)
 
-    FM.run_with_fallback(plan["fallback_chain"], _run_attempt, on_fallback=_on_fb)
+    try:
+        FM.run_with_fallback(plan["fallback_chain"], _run_attempt, on_fallback=_on_fb)
+        if rjob is not None:
+            rjob.encoded()
+            prog(0.985, "Putting the video together...")
+            rjob.join(render_out)
+    except BaseException as e:
+        if rjob is not None:
+            if (cancel is not None and cancel.is_set()) or DS.is_disk_full(e) or "Cancelled" in str(e):
+                rjob.discard()   # the user stopped it, or the drive is full: give the space back
+            else:
+                rjob.failed()    # keep the parts: exporting again continues from them
+        raise
 
     if long_out:
         dst = "\\\\?\\" + os.path.abspath(out)
@@ -777,5 +818,31 @@ def _adaptive_export_edit_impl(clips, aclips, caps, st, out, W, H, fps=30.0, bg=
     if (chk.get("duration") or 0.0) <= 0.05 or not (chk.get("has_video") or chk.get("has_audio")):
         raise RuntimeError(f"Export validation failed: corrupt output streams or zero duration ({out})")
     shutil.rmtree(work, ignore_errors=True)
+    if rjob is not None:
+        rjob.discard()
     prog(1.0, "done")
     return out
+
+
+def _resume_job(clips, aclips, caps, st, out, W, H, fps, bg, encoder, quality, fast, hw, fit, overlays, compress,
+                fx, preset_name, codec, total, resume):
+    """The power-cut-safe job for this export (acs/export_resume.py), or None for a short export, with the
+    setting off, or when another MrCaptions is exporting the same thing right now."""
+    try:
+        from . import export_resume as ER
+        if not ER.wanted(total, resume):
+            return None
+        from . import __version__
+        ER.cleanup()
+        key = ER.fingerprint(clips=clips, aclips=aclips, caps=caps, st=st, out=os.path.abspath(out), W=W, H=H,
+                             fps=fps, bg=bg, encoder=encoder, quality=quality, fast=fast, hw=hw, fit=fit,
+                             overlays=overlays, compress=compress, fx=fx, preset=preset_name, codec=codec,
+                             version=__version__)
+        job = ER.ResumeJob(key, total, out=out)
+        if job.busy_elsewhere():
+            return None
+        ER.drop_others(out, key)
+        return job
+    except Exception as e:
+        log.warning("Export resume off for this export: %s", e)
+        return None

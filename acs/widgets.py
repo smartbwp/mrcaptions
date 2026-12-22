@@ -1468,6 +1468,7 @@ class Timeline(QWidget):
     marker_edit = Signal(int)          # double click on a timeline marker
     open_compound = Signal(str, int)   # double click on a compound clip: open it in its own tab
     word_extracted = Signal(int, int, int)  # (cap_idx, word_idx, target_lane) extracted to independent layer
+    brain_mark_clicked = Signal(str, int, str)  # AI Brain mark: suggestion id, place in its list (-1 = none), "go"/"cut"
 
     RULER = 24
     CAP_Y, CAP_H = 28, 36
@@ -1530,6 +1531,8 @@ class Timeline(QWidget):
         self.markers = []        # timeline markers [{"t", "d" (0 = a point), "name", "color"}] (the window's list)
         self.mk_sel = None       # index of the selected timeline marker
         self.mkdrag = None
+        self.brain_marks = []    # coloured marks for what the AI Brain noticed (acs/brain/marks.py)
+        self._bm_hits = []       # [(rect, id, item, "go" / "cut")] of the drawn mark tags
         self.setMouseTracking(True)
         self.setAcceptDrops(True)
         self.ntracks = 0
@@ -2293,6 +2296,64 @@ class Timeline(QWidget):
                 best = n
         return best
 
+    # ------------------------------------------------------------------ AI Brain marks (under the ruler)
+    def set_brain_marks(self, marks):
+        self.brain_marks = list(marks or [])
+        self.update()
+
+    def _paint_brain_marks(self, p):
+        """A light coloured band over the tracks where the Brain found something, a line on top, and a small tag
+        with what it is. A tag that can be cut has a Cut part: clicking it cuts just that place (with Undo)."""
+        self._bm_hits = []
+        if not self.brain_marks:
+            return
+        f0 = QFont(p.font())
+        f0.setPixelSize(10)
+        f0.setBold(True)
+        p.setFont(f0)
+        fm = QFontMetricsF(f0)
+        top, h = float(self.RULER), float(self.height())
+        tag_h = 15.0
+        last_tag_end = -1e9
+        for m in self.brain_marks:
+            col = QColor(m.get("color") or "#F0B43C")
+            x0, x1 = self.x_of(float(m["s"])), self.x_of(float(m["e"]))
+            w = max(3.0, x1 - x0)
+            band = QColor(col)
+            band.setAlpha(38)
+            p.fillRect(QRectF(x0, top, w, h - top), band)
+            p.fillRect(QRectF(x0, top, w, 2.0), col)
+            if x0 < last_tag_end + 4:
+                continue  # tags never cover each other; the band still shows the place
+            label = str(m.get("label") or "")
+            lw = fm.horizontalAdvance(label) + 10
+            cw = (fm.horizontalAdvance("\u2715 Cut") + 12) if m.get("cut") else 0.0
+            r = QRectF(x0, top + 3, lw + cw, tag_h)
+            p.setPen(Qt.NoPen)
+            bg = QColor(col)
+            bg.setAlpha(225)
+            p.setBrush(bg)
+            p.drawRoundedRect(r, 4, 4)
+            p.setPen(QColor("#111214"))
+            p.drawText(QRectF(r.left() + 5, r.top(), lw - 5, tag_h), Qt.AlignVCenter | Qt.AlignLeft, label)
+            item = -1 if m.get("item") is None else int(m["item"])
+            self._bm_hits.append((QRectF(r.left(), r.top(), lw, tag_h), str(m.get("id")), item, "go"))
+            if cw:
+                cr = QRectF(r.left() + lw, r.top(), cw, tag_h)
+                p.setBrush(QColor(17, 18, 20, 150))
+                p.drawRoundedRect(cr.adjusted(1, 1, -1, -1), 3, 3)
+                p.setPen(col.lighter(130))
+                p.drawText(cr, Qt.AlignCenter, "\u2715 Cut")
+                self._bm_hits.append((cr, str(m.get("id")), item, "cut"))
+            last_tag_end = r.right()
+
+    def brain_mark_at(self, pos):
+        """(id, item, action) of the mark tag under `pos`, or None."""
+        for r, sid, item, act in reversed(self._bm_hits):
+            if r.contains(pos):
+                return sid, item, act
+        return None
+
     def _paint_markers(self, p):
         f0 = p.font()
         f0.setPixelSize(10)
@@ -2844,6 +2905,7 @@ class Timeline(QWidget):
 
     def _paint_top(self, p, r):
         """Over everything: In / Out range, markers, blade line, preview-axis line, playhead."""
+        self._paint_brain_marks(p)
         if self.markers:
             self._paint_markers(p)
         a, b = self.in_t, self.out_t
@@ -3121,6 +3183,10 @@ class Timeline(QWidget):
             return
         mods = e.modifiers()
         self._hover_off()
+        bm = self.brain_mark_at(pos) if self.brain_marks else None
+        if bm is not None:  # a Brain mark's tag: go there, or cut that place
+            self.brain_mark_clicked.emit(*bm)
+            return
         mk = self._marker_at(pos) if pos.y() <= self.RULER else None
         if mk is not None:  # a marker on the ruler: pick it, drag to move it
             self.mk_sel = mk

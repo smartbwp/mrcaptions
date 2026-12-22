@@ -77,7 +77,7 @@ jobs:
         run: |
           $env:PATH = "$PWD\bin;$env:PATH"
           $fail = 0
-          foreach ($t in "disk_full_test", "doc_images_test", "voicefx_test", "preview_perf_test", "update_restart_test", "fish_retry_test", "caption_stretch_test", "brain_core_test", "brain_features_test", "brain_ui_test", "ui_simple_test", "export_enter_broll_test", "layout_test", "fx_export_speed_test", "audio_clip_export_test") {
+          foreach ($t in "disk_full_test", "export_resume_test", "youtube_auth_test", "doc_images_test", "voicefx_test", "preview_perf_test", "update_restart_test", "fish_retry_test", "caption_stretch_test", "brain_core_test", "brain_features_test", "brain_ui_test", "ui_simple_test", "export_enter_broll_test", "layout_test", "fx_export_speed_test", "audio_clip_export_test") {
             Write-Host "===== $t"
             $p = Start-Process .venv\Scripts\python.exe -ArgumentList "tests\$t.py" -NoNewWindow -PassThru `
                    -RedirectStandardOutput "temp\$t.out" -RedirectStandardError "temp\$t.err"
@@ -169,7 +169,16 @@ jobs:
 
       - name: Build the app (PyInstaller + FFmpeg)
         shell: pwsh
+        env:
+          # YouTube sign-in for the Brain's audience coach: a Google OAuth client of type "Desktop app".
+          # Optional: without these two repository secrets the build has no sign-in and the switch says "Coming later".
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
         run: |
+          if ($env:YT_CLIENT_ID) {
+            "CLIENT_ID = `"$env:YT_CLIENT_ID`"`nCLIENT_SECRET = `"$env:YT_CLIENT_SECRET`"" | Set-Content acs\_yt_client.py -Encoding utf8
+            Write-Host "YouTube sign-in: on"
+          } else { Write-Host "YouTube sign-in: off (no YT_CLIENT_ID secret)" }
           # which commit this build is: shown on Home and in the log, so an installed copy can be told apart
           "BUILD = `"$((git rev-parse --short HEAD).Trim()) $(Get-Date -Format yyyy-MM-dd)`"" | Set-Content acs\_build.py -Encoding utf8
           Get-Content acs\_build.py

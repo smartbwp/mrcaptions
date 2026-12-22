@@ -24,3 +24,4 @@ build_new/
 *.log
 installed.txt
 acs/_build.py
+acs/_yt_client.py

@@ -346,5 +346,32 @@ check("whole brain leaves the project as it was", pj == before)
 check("whole brain finds the retake and the intro", {"retake", "retention"} <= {s.kind for s in out},
       [s.kind for s in out])
 
+# ---------------------------------------------------------------------------- coloured timeline marks
+from acs.brain import marks as MK  # noqa: E402
+from acs.brain.suggest import Suggestion  # noqa: E402
+sil = Suggestion("silence", "2 quiet parts", data={"ranges": [(3.0, 4.2), (10.0, 10.8)]}, span=(3.0, 4.2))
+ret = Suggestion("retake", "said twice", span=(20.0, 23.5), data={"ranges": [(20.0, 23.5)]})
+grp = Suggestion("retention", "long shots", span=(30, 45), data={"rule": "long_still", "items": [
+    {"s": 30, "e": 45, "label": "a"}, {"s": 60, "e": 80, "label": "b"}]})
+drop = Suggestion("retention", "left here", at=50.0, data={"rule": "drop_at"})
+hk = Suggestion("hook", "best part", span=(5, 40))
+hb = Suggestion("habit", "speed", data={"fields": {}})
+ms = MK.marks_for([hb, grp, sil, ret, drop, hk], duration=70)
+check("marks: one per quiet part, cuttable, amber, with its length", [(m["s"], m["cut"], m["color"], m["label"])
+      for m in ms if m["kind"] == "silence"] == [(3.0, True, MK.AMBER, "Quiet 1.2 s"),
+                                                (10.0, True, MK.AMBER, "Quiet 0.8 s")], ms)
+check("marks: line said twice is amber and cuttable", [m for m in ms if m["kind"] == "retake"][0]["cut"])
+check("marks: viewers-may-leave places are red, one per list place",
+      [(m["item"], m["color"]) for m in ms if m["id"] == grp.id] == [(0, MK.RED), (1, MK.RED)])
+check("marks: never past the end of the video", max(m["e"] for m in ms) <= 70)
+check("marks: a moment gets a short mark", [m for m in ms if m["id"] == drop.id][0]["e"] == 50 + MK.POINT
+      and [m for m in ms if m["id"] == drop.id][0]["label"] == "Viewers left here")
+check("marks: best part for a Short is green, not cuttable", [(m["color"], m["cut"]) for m in ms
+                                                              if m["kind"] == "hook"] == [(MK.GREEN, False)])
+check("marks: no place, no mark", not [m for m in ms if m["kind"] == "habit"])
+check("marks: in timeline order", [m["s"] for m in ms] == sorted(m["s"] for m in ms))
+check("marks: one place of a list can go", len(MK.without(ms, grp.id, 0)) == len(ms) - 1
+      and len(MK.without(ms, grp.id)) == len(ms) - 2)
+
 print("\nALL OK" if not FAILS else "\n%d FAILED: %s" % (len(FAILS), ", ".join(FAILS)))
 sys.exit(1 if FAILS else 0)
