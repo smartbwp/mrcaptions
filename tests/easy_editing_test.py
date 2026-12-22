@@ -26,6 +26,7 @@ S = sys.argv[1] if len(sys.argv) > 1 else "/tmp/mrc_audio_media"
 MAIN = os.path.join(S, "main.mp4")
 WORK = tempfile.mkdtemp(prefix="easy_test_")
 U.save_settings = lambda s: None  # never touch this PC's own settings
+U.MainWindow._check_crash_recovery = lambda self: None  # a test that ended before it would ask "Recover?" (a modal box)
 ok = True
 
 
