@@ -477,11 +477,11 @@ class BrainPanel(QWidget):
         if not self.settings.get("brain_marks", True):
             tl.set_brain_marks([])
             return
-        ms = MK.marks_for([c.s for c in self._card_list()], getattr(tl, "duration", None))
+        ms = MK.marks_for([c.s for c in self._live_cards()], getattr(tl, "duration", None))
         tl.set_brain_marks([m for m in ms if (m["id"], m["item"]) not in self._gone])
 
     def _mark_clicked(self, sid, item, act):
-        card = next((c for c in self._card_list() if c.s.id == sid), None)
+        card = next((c for c in self._live_cards() if c.s.id == sid), None)
         if card is None:
             return
         s = card.s
@@ -512,6 +512,12 @@ class BrainPanel(QWidget):
     def _card_list(self):
         return [self.cards.itemAt(i).widget() for i in range(self.cards.count())
                 if isinstance(self.cards.itemAt(i).widget(), SuggestionCard) and not self.cards.itemAt(i).widget().isHidden()]
+
+    def _live_cards(self):
+        """The cards in the list that weren't used or skipped (also right after _show, before Qt shows them)."""
+        return [self.cards.itemAt(i).widget() for i in range(self.cards.count())
+                if isinstance(self.cards.itemAt(i).widget(), SuggestionCard)
+                and not self.cards.itemAt(i).widget().property("brainGone")]
 
     def skip_all(self):
         for c in self._card_list():
@@ -544,6 +550,7 @@ class BrainPanel(QWidget):
         for i in range(self.cards.count()):
             w = self.cards.itemAt(i).widget()
             if isinstance(w, SuggestionCard) and w.s.id == s.id:
+                w.setProperty("brainGone", True)
                 w.hide()
                 w.deleteLater()
         self._seg_counts(n_sug=len(self._card_list()))
