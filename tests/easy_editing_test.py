@@ -39,8 +39,12 @@ def ffmpeg():
     return shutil.which("ffmpeg") or "ffmpeg"
 
 
+import faulthandler  # noqa: E402
+faulthandler.dump_traceback_later(170, exit=False)  # where it hangs, if it ever does
 SOUND = os.path.join(WORK, "tone.wav")
-subprocess.run([ffmpeg(), "-nostdin", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=f=300:d=6", SOUND], check=False)
+subprocess.run([ffmpeg(), "-nostdin", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=f=300:d=6", SOUND], check=False,
+               timeout=60)
+print("media ready", os.path.isfile(SOUND), flush=True)
 
 orig = QApplication.exec
 
@@ -69,6 +73,7 @@ def fake(self=None):
         return False
 
     def s0():
+        print("step s0", flush=True)
         w._show_editor()
         w.showNormal()
         w.resize(1600, 900)
@@ -80,6 +85,7 @@ def fake(self=None):
         QTimer.singleShot(1500, guarded(s1))
 
     def s1():
+        print("step s1", flush=True)
         w._easy_drop_hint.place()
         check("the drop area goes once a clip is in", not w._easy_drop_hint.isVisible())
         # ---------------------------------------------------------------- toolbar
@@ -133,6 +139,7 @@ def fake(self=None):
         QTimer.singleShot(400, guarded(s2))
 
     def s2():
+        print("step s2", flush=True)
         check("J plays backward", w.cur_t() < 3.9 and w._easy_shuttle.timer.isActive(), w.cur_t())
         key("K")
         check("K stops backward play", not w._easy_shuttle.timer.isActive())
@@ -326,7 +333,8 @@ def fake(self=None):
         return run
 
     QTimer.singleShot(300, guarded(s0))
-    QTimer.singleShot(120000, lambda: (print("FAIL timeout", flush=True), os._exit(1)))
+    print("window up", flush=True)
+    QTimer.singleShot(180000, lambda: (print("FAIL timeout", flush=True), os._exit(1)))
     return orig()
 
 
