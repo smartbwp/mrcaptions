@@ -240,7 +240,7 @@ def fake(self=None):
         d.close()
         # Export this clip: the sound clip only
         ai = len(w.aclips) - 1
-        answers.append(os.path.join(WORK, "picked_sound"))
+        answers.append(os.path.join(WORK, "picked_sound.mp3"))
         w.export_clip("a", ai)
         st["t"] = 0
         QTimer.singleShot(500, guarded(s4))
@@ -279,13 +279,19 @@ def fake(self=None):
               "%.2f vs %.2f" % (dur, w.duration()))
         acts = []
         from PySide6.QtWidgets import QMenu
-        orig_exec = QMenu.exec
-        QMenu.exec = lambda m, *a, **k: acts.extend(x.text() for x in m.actions()) or None
+
+        class RecMenu(QMenu):  # records what the menu offers instead of opening it
+            def exec(self, *a, **k):
+                acts.extend(x.text() for x in self.actions())
+                return None
+
+        orig_menu = U.QMenu
+        U.QMenu = RecMenu
         try:
             w._tl_menu("m", -1, 0.0, w.mapToGlobal(w.rect().center()))
             w._tl_menu("a", len(w.aclips) - 1, 0.0, w.mapToGlobal(w.rect().center()))
         finally:
-            QMenu.exec = orig_exec
+            U.QMenu = orig_menu
         check("right-click menus offer Export selected and Export this clip",
               any("Export selected" in t for t in acts) and any("Export this clip" in t for t in acts),
               [t for t in acts if "xport" in t])
