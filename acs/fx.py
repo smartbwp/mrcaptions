@@ -563,6 +563,7 @@ def apply_frame_ops_bgr(arr_bgr_f32: np.ndarray, items, t: float, fast: bool = F
         if k <= 0.001:
             continue
         par = resolve_params(e)
+        par["_dur"] = float(e.get("dur", 0.0) or 0.0)  # effects that run over their whole length (slow zoom)
         if fast and fid in HEAVY_PREVIEW and "quality" in par:
             par = dict(par, quality="Low")
         lt = max(0.0, float(t) - float(e.get("start", 0.0)))

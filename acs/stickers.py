@@ -25,6 +25,8 @@ CATEGORIES = [
     ("graphics", "Creator Graphics"),
     ("styles", "Content Styles"),
     ("animated", "Animated"),
+    ("logos", "Social Logos"),
+    ("icons", "Creator Icons"),
 ]
 
 # (id, name, category, animated, badge_text, bg_color, fg_color, icon_glyph)
@@ -108,7 +110,98 @@ CATALOG = [
     ("stk_anim_social", "Social Pulse", "animated", True, "FOLLOW", "#DB2777", "#FFFFFF", "★"),
 ]
 
+# 7. Social logos (Simple Icons shapes, CC0): a round logo badge for each service, and Follow / Subscribe pills
+from .social_logos import LOGOS as _LOGOS  # noqa: E402
+
+_PILL = {"youtube": "SUBSCRIBE", "instagram": "FOLLOW", "tiktok": "FOLLOW", "facebook": "FOLLOW", "x": "FOLLOW",
+         "whatsapp": "JOIN", "telegram": "JOIN", "discord": "JOIN", "twitch": "LIVE", "spotify": "LISTEN",
+         "snapchat": "ADD ME", "threads": "FOLLOW"}
+for _slug, (_nm, _hex, _d) in _LOGOS.items():
+    CATALOG.append(("stk_logo_" + _slug, _nm + " Logo", "logos", False, "", _hex, "", ""))
+for _slug, _word in _PILL.items():
+    CATALOG.append(("stk_pill_" + _slug, _LOGOS[_slug][0] + " " + _word.title(), "logos", False, _word,
+                    _LOGOS[_slug][1], "", ""))
+
+# 8. Creator icons (Lucide shapes, ISC): a white icon on a round colour badge
+from .creator_icons import ICONS as _ICONS  # noqa: E402
+
+for _slug, (_nm, _col, _body) in _ICONS.items():
+    CATALOG.append(("stk_icon_" + _slug, _nm, "icons", False, "", _col, "", ""))
+
 BY_ID = {s[0]: s for s in CATALOG}
+_LOGO_CACHE: dict = {}
+
+
+def _ink_for(bg_hex):
+    """Black or white, whichever reads on this brand colour."""
+    c = QColor(bg_hex)
+    lum = 0.299 * c.redF() + 0.587 * c.greenF() + 0.114 * c.blueF()
+    return "#111111" if lum > 0.62 else "#FFFFFF"
+
+
+def _logo_image(slug, color, px, icon=False):
+    """The logo (filled) or icon (2 px round stroke) drawn from its own SVG shape data with QPainterPath, so no
+    Qt SVG module is needed (older installs updated by the patch don't have it)."""
+    key = (slug, color, int(px), icon)
+    im = _LOGO_CACHE.get(key)
+    if im is None:
+        from .svgpath import path_from_d, shapes_path
+        if icon:
+            from .creator_icons import ICONS
+            path = shapes_path(ICONS[slug][2])
+        else:
+            from .social_logos import LOGOS
+            path = path_from_d(LOGOS[slug][2])
+            path.setFillRule(Qt.WindingFill)
+        im = QImage(int(px), int(px), QImage.Format_ARGB32_Premultiplied)
+        im.fill(Qt.transparent)
+        q = QPainter(im)
+        try:
+            q.setRenderHint(QPainter.Antialiasing, True)
+            q.scale(px / 24.0, px / 24.0)
+            if icon:
+                q.setBrush(Qt.NoBrush)
+                q.setPen(QPen(QColor(color), 2.0, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            else:
+                q.setPen(Qt.NoPen)
+                q.setBrush(QColor(color))
+            q.drawPath(path)
+        finally:
+            q.end()
+        if len(_LOGO_CACHE) > 200:
+            _LOGO_CACHE.clear()
+        _LOGO_CACHE[key] = im
+    return im
+
+
+def _draw_logo_sticker(p, sid, r, meta):
+    _id, _nm, _cat, _a, label, bg_hex, _fg, _g = meta
+    slug = sid.split("_", 2)[2]
+    ink = _ink_for(bg_hex)
+    icon = sid.startswith("stk_icon_")
+    if not label:  # round badge with the logo
+        rad = min(r.width(), r.height()) * 0.42
+        cx, cy = r.center().x(), r.center().y()
+        p.setPen(QPen(QColor(255, 255, 255, 90) if ink == "#FFFFFF" else QColor(0, 0, 0, 60), 1.5))
+        p.setBrush(QColor(bg_hex))
+        p.drawEllipse(QPointF(cx, cy), rad, rad)
+        px = max(8, int(rad * (1.05 if icon else 1.15)))
+        p.drawImage(QPointF(cx - px / 2.0, cy - px / 2.0), _logo_image(slug, ink, px, icon))
+        return
+    bh = min(r.height() * 0.62, max(22.0, r.height() * 0.56))
+    bw = min(r.width() * 0.94, max(bh * 3.2, r.width() * 0.88))
+    pr = QRectF(r.center().x() - bw / 2.0, r.center().y() - bh / 2.0, bw, bh)
+    p.setPen(QPen(QColor(255, 255, 255, 70), 1.2))
+    p.setBrush(QColor(bg_hex))
+    p.drawRoundedRect(pr, bh * 0.5, bh * 0.5)
+    px = max(8, int(bh * 0.62))
+    p.drawImage(QPointF(pr.left() + bh * 0.28, pr.center().y() - px / 2.0), _logo_image(slug, ink, px))
+    f = QFont("Montserrat")
+    f.setPixelSize(max(9, int(bh * 0.38)))
+    f.setBold(True)
+    p.setFont(f)
+    p.setPen(QColor(ink))
+    p.drawText(pr.adjusted(bh * 0.28 + px + 6, 0, -bh * 0.3, 0), Qt.AlignCenter, label)
 _CUSTOM_CACHE: dict[str, QImage] = {}
 _MOVIE_CACHE: dict[str, QMovie] = {}
 
@@ -162,6 +255,14 @@ def draw_sticker(p: QPainter, sid: str, r: QRectF, t: float = 0.0, custom_path: 
         p.restore()
         return
     _id, nm, _cat, is_anim, label, bg_hex, fg_hex, glyph = meta
+    if sid.startswith(("stk_logo_", "stk_pill_", "stk_icon_")):
+        try:
+            _draw_logo_sticker(p, sid, r, meta)
+        except Exception:  # never leave the painter half-used: that can close the app
+            import traceback
+            traceback.print_exc()
+        p.restore()
+        return
 
     # Animated sticker subtle live motion
     if is_anim:
