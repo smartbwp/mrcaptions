@@ -8,7 +8,7 @@ Built by **Saeed Bwp** — [youtube.com/@SaeedBwp](https://www.youtube.com/@Saee
 
 **MrCaptions** is a fast, free, **100% offline AI video editor and auto-caption studio for Windows** — designed as a lightweight, zero-watermark **CapCut alternative** for YouTubers, Shorts/Reels/TikTok creators, podcasters, and faceless channels. No cloud uploads, no account required, no Pro paywall.
 
-![MrCaptions v1.3.6 — Premium 3D Dark Video Editor & Auto Captions](screenshot-editor.jpg)
+![MrCaptions v1.4.7 — Studio Dark Video Editor & Auto Captions](screenshot-editor.jpg)
 
 ---
 
@@ -41,9 +41,9 @@ Built by **Saeed Bwp** — [youtube.com/@SaeedBwp](https://www.youtube.com/@Saee
 - **Premium 3D Metallic Graphite UI & Redesigned Export Window:**
   - Consistent vector iconography across all 12 workspaces, slim capsule fish progress bar, smart usage-based sorting (*Most Used / Recently Used / Favorites*), and upgraded 3D Export dialog.
 
-![MrCaptions v1.3.6 — Effects & Audio Spectrum Workspace](screenshot-templates.jpg)
+![MrCaptions v1.4.7 — Effects Library & Clip Details](screenshot-templates.jpg)
 
-![MrCaptions v1.3.6 — GPU Accelerated Export Dialog](screenshot-export.jpg)
+![MrCaptions v1.4.7 — Simple Export Window](screenshot-export.jpg)
 
 ---
 
