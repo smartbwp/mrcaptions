@@ -18,28 +18,35 @@ Built by **Saeed Bwp** — [youtube.com/@SaeedBwp](https://www.youtube.com/@Saee
 |---|---|---|
 | **Auto Captions (90+ Languages + Urdu/Hindi)** | Unlimited, 100% Offline (Whisper AI) | Limited / Pro Paywall |
 | **Kinetic Emoji & Viral Shorts Templates** | Included Free | Pro Only |
-| **Auto B-Roll Finder** | 5-Layer Waterfall (Pexels, Pixabay + Free Fallbacks) | Paid Stock |
+| **Auto B-Roll Finder** | Pexels, Pixabay, Unsplash + Free Fallbacks | Paid Stock |
 | **Export Watermark** | **Zero Watermark** | Watermark on Pro Features |
 | **Hardware Export (NVENC / QSV / AMF)** | Included Free (Single-Pass FFmpeg) | Limited |
 | **Account / Internet Required** | **No** (Works 100% Offline) | Yes |
 
 ---
 
-## What's New in v1.3.6
+## What's New in v1.4.7
 
-- **Lag-Free Preview Playback & Faster Export Engine:**
-  - Heavy per-pixel effects run off the UI thread on a background Qt worker (`_FxPreviewWorker`) with an LRU frame cache, `360p/480p` playback proxy (full HD preserved on pause & export), and late-frame drop guard so audio stays locked in sync.
-  - Auto-detects the fastest GPU hardware encoder (`h264_nvenc` → `h264_qsv` → `h264_amf`) via a quick probe, with optimized multi-threaded CPU fallback (`libx264 -preset veryfast -threads 0`) and GPU-accelerated pipelined FX span rendering.
-- **Upgraded 5-Layer Auto B-Roll with Auto Timeline Drop:**
-  - Keeps **Pexels** and **Pixabay** primary sources, and automatically falls back to **Internet Archive**, **Wikimedia Commons**, and **Web Image Search** (zero API keys required) on a background thread with automatic Ken Burns zoom and timeline drop.
-- **Pro Player & Timeline Upgrade:**
-  - Viewer Zoom (`25%–200%` + `Ctrl+Wheel`), Preview Quality (`Auto / Full / Half / Quarter`), Safe/Grid/Center Guides, Playback Speed (`0.25x–2x`), Loop, Stop, Prev/Next Cut, Frame-by-Frame Stepping, Save/Copy Frame PNG, Ripple Delete Gap, and pinned effect lane resizing (effects stay in their exact lane when expanded across the full video).
-- **Kinetic Emoji & Animated Caption Templates:**
-  - Word-by-word highlighting synced to Whisper timestamps, full Unicode emoji library with Pop/Bounce/Zoom/Rotate animations, plus Viral Shorts, MrBeast, Hormozi, Karaoke, Cinematic, Podcast, Gaming, and Urdu Nastaliq / Hindi styles.
-- **Audio Spectrum & Effects Studio + YouTube Stickers:**
-  - Audio-reactive music visualizers (bars, circular, waveform, bass-reactive), Video Blur, Glitch, Film Grain, Vintage, and a complete YouTube Stickers library with Entrance, Exit & Loop animations.
-- **Premium 3D Metallic Graphite UI & Redesigned Export Window:**
-  - Consistent vector iconography across all 12 workspaces, slim capsule fish progress bar, smart usage-based sorting (*Most Used / Recently Used / Favorites*), and upgraded 3D Export dialog.
+- **New Studio Dark Look & Calmer Layout:**
+  - Deep charcoal panels that stand clearly apart, with the MrCaptions green only on what is active. Video, sound, captions, text and effects each have their own colour on the timeline, and the timeline toolbar has new, sharp icons.
+  - The Details panel shows only what fits the clip you picked.
+- **Edit Right in the Player:**
+  - Click a clip, picture, text, sticker or caption to pick it, then drag to move, resize or turn it. Guide lines help you line things up, and a double-click lets you type.
+- **Much Bigger Library:**
+  - 146 transitions, 96 filters, 395 new stickers, 37 text effects, 26 text bubbles, and letter-by-letter and word-by-word text animations.
+  - Body effects that find the person in the picture by themselves, on your PC (Neon Figure, Clones, Angel Wings, Background Blur and more).
+- **Colour & Video Tools:**
+  - Curves, HSL, colour wheels, masks, blend modes, stabilize, adjustment layers, and keyframes for text and stickers.
+- **Captions:**
+  - 12 new ready-made caption looks, and bilingual captions: the spoken language with English under it.
+- **Auto B-Roll & Unsplash:**
+  - Unsplash photos join Pexels and Pixabay, in the B-Roll list and in Auto B-Roll. Each photographer is credited in `CREDITS.txt`.
+- **Channels & Master Bulk:**
+  - Keep a profile and an editing preset for each of your channels, and make many videos one after another.
+- **Simpler, Better Export:**
+  - One clean page with Audio only, captions (SRT) and GIF as simple switches, sizes up to 8K, picture and sound that start together in long videos, and about 20% faster exports for videos with colour settings.
+
+The full list is in the [v1.4.7 release notes](https://github.com/smartbwp/mrcaptions/releases/tag/v1.4.7).
 
 ![MrCaptions v1.4.7 — Effects Library & Clip Details](screenshot-templates.jpg)
 
@@ -49,7 +56,7 @@ Built by **Saeed Bwp** — [youtube.com/@SaeedBwp](https://www.youtube.com/@Saee
 
 ## Quick Start (3 Steps)
 
-1. **Download & Install:** Run [`MrCaptions-Setup-1.3.6.exe`](https://github.com/smartbwp/mrcaptions/releases/latest) on Windows 10 or 11 (64-bit).
+1. **Download & Install:** Run [`MrCaptions-Setup-1.4.7.exe`](https://github.com/smartbwp/mrcaptions/releases/latest) on Windows 10 or 11 (64-bit).
 2. **Import & Auto Caption:** Drag any video or audio file onto the window, open **Captions → Auto Captions**, pick your language (*Urdu, Hindi, English, Arabic, or 90+ others*), and click **Generate Captions**.
 3. **Style, Enhance & Export:** Choose a **Kinetic Emoji / Viral Shorts** template, add **Auto B-Roll**, **Effects**, **Transitions**, or **Stickers**, and click **Export** (MP4 + SRT / ASS / VTT / TXT).
 
@@ -67,7 +74,7 @@ Built by **Saeed Bwp** — [youtube.com/@SaeedBwp](https://www.youtube.com/@Saee
 
 ## Offline Whisper Models (`models\`)
 
-`tiny` and `small` come pre-bundled. Larger models download once inside the **Models** tab and work completely offline afterward.
+`tiny` comes with the installer. The other models download once inside the **Models** tab and work completely offline afterward.
 
 | Model | Size | Best For |
 |---|---|---|
@@ -104,7 +111,7 @@ Built by **Saeed Bwp** — [youtube.com/@SaeedBwp](https://www.youtube.com/@Saee
 powershell -ExecutionPolicy Bypass -File build.ps1
 
 # Build small delta patch zip
-powershell -ExecutionPolicy Bypass -File make_patch.ps1 1.3.6
+powershell -ExecutionPolicy Bypass -File make_patch.ps1 1.4.7
 ```
 
 ---
